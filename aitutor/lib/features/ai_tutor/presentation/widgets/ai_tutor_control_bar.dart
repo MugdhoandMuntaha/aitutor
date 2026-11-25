@@ -1,79 +1,98 @@
 import 'package:flutter/material.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../shared/models/course_model.dart';
-import 'ai_tutor_action_bar.dart';
 import 'course_filter_chips.dart';
 import 'tutor_mode_chips.dart';
 
-/// Cohesive control toolbar containing quick action pills, course filters,
-/// and tutor pedagogy mode chips.
-/// Follows Single Responsibility Principle (SRP) and Open/Closed Principle (OCP).
+/// Compact, responsive context bar for course knowledge scope and tutor pedagogy mode.
+/// Adapts between a single horizontal row on wide viewports and two compact rows on mobile.
 class AITutorControlBar extends StatelessWidget {
-  final int activeMemoryCount;
-  final bool isVoiceEnabled;
   final List<CourseModel> courses;
   final CourseModel? selectedCourse;
   final String currentTutorMode;
-  final VoidCallback onNewChat;
-  final VoidCallback onOpenMemory;
-  final VoidCallback onOpenHistory;
-  final VoidCallback onToggleVoice;
   final ValueChanged<CourseModel?> onCourseSelected;
   final ValueChanged<String> onModeChanged;
 
   const AITutorControlBar({
     super.key,
-    required this.activeMemoryCount,
-    required this.isVoiceEnabled,
     required this.courses,
     required this.selectedCourse,
     required this.currentTutorMode,
-    required this.onNewChat,
-    required this.onOpenMemory,
-    required this.onOpenHistory,
-    required this.onToggleVoice,
     required this.onCourseSelected,
     required this.onModeChanged,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // 1. Quick Actions Row (New Chat, Memory, History, Voice)
-            AITutorActionBar(
-              activeMemoryCount: activeMemoryCount,
-              isVoiceEnabled: isVoiceEnabled,
-              onNewChat: onNewChat,
-              onOpenMemory: onOpenMemory,
-              onOpenHistory: onOpenHistory,
-              onToggleVoice: onToggleVoice,
-            ),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hairline = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.08);
+    final surface = isDark ? AppTheme.darkBackground : AppTheme.lightBackground;
 
-            const SizedBox(height: 2),
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: surface,
+        border: Border(bottom: BorderSide(color: hairline, width: 1)),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 880),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 740;
+              if (isWide) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        flex: 5,
+                        child: CourseFilterChips(
+                          courses: courses,
+                          selectedCourse: selectedCourse,
+                          onCourseSelected: onCourseSelected,
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 24,
+                        color: hairline,
+                      ),
+                      Flexible(
+                        flex: 5,
+                        child: TutorModeChips(
+                          currentModeId: currentTutorMode,
+                          onModeChanged: onModeChanged,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
 
-            // 2. Course Context Filters
-            CourseFilterChips(
-              courses: courses,
-              selectedCourse: selectedCourse,
-              onCourseSelected: onCourseSelected,
-            ),
-
-            const SizedBox(height: 2),
-
-            // 3. Tutor Mode Persona Chips
-            TutorModeChips(
-              currentModeId: currentTutorMode,
-              onModeChanged: onModeChanged,
-            ),
-
-            const SizedBox(height: 6),
-            Divider(height: 1, color: Theme.of(context).dividerColor.withValues(alpha: 0.5)),
-          ],
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CourseFilterChips(
+                      courses: courses,
+                      selectedCourse: selectedCourse,
+                      onCourseSelected: onCourseSelected,
+                    ),
+                    const SizedBox(height: 4),
+                    TutorModeChips(
+                      currentModeId: currentTutorMode,
+                      onModeChanged: onModeChanged,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );

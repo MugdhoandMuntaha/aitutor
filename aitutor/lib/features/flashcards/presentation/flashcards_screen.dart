@@ -28,7 +28,7 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 115),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       child: _flashcards.isEmpty
           ? Center(
               child: Column(

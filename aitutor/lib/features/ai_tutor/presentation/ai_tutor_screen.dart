@@ -10,12 +10,9 @@ import 'widgets/chat_message_list.dart';
 import 'widgets/chat_input_field.dart';
 
 /// Main screen for the AI Academic Tutor.
-/// Refactored following SOLID Principles:
-/// - Single Responsibility Principle (SRP): Coordinates the screen presentation.
-/// - Open/Closed Principle (OCP): Works with extensible TutorMode domain models.
-/// - Liskov Substitution Principle (LSP): Depends on ISpeechService abstraction.
-/// - Interface Segregation Principle (ISP): Sub-widgets receive only the callbacks they need.
-/// - Dependency Inversion Principle (DIP): Injected dependencies via Riverpod providers.
+/// Redesigned around UX best practices: single-source header actions,
+/// compact responsive context bar, smart scroll + jump-to-latest control,
+/// starter study prompts, reactive thinking indicator, and accessible composer.
 class AITutorScreen extends ConsumerStatefulWidget {
   const AITutorScreen({super.key});
 
@@ -27,21 +24,50 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _isListening = false;
+  bool _showJumpToBottom = false;
+  int _lastMessageCount = 0;
+  bool _wasLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_handleScroll);
+  }
 
   @override
   void dispose() {
+    _scrollController.removeListener(_handleScroll);
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _scrollToBottom() {
+  void _handleScroll() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final distanceFromBottom = position.maxScrollExtent - position.pixels;
+    final shouldShow = distanceFromBottom > 120;
+    if (shouldShow != _showJumpToBottom && mounted) {
+      setState(() => _showJumpToBottom = shouldShow);
+    }
+  }
+
+  void _scrollToBottom({bool force = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
+      if (!_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      final isNearBottom = (position.maxScrollExtent - position.pixels) <= 160;
+      if (!force && !isNearBottom) return;
+
+      final disableAnimations =
+          mounted && MediaQuery.disableAnimationsOf(context);
+      if (disableAnimations) {
+        _scrollController.jumpTo(position.maxScrollExtent);
+      } else {
         _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
+          position.maxScrollExtent,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
         );
       }
     });
@@ -88,15 +114,25 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
     if (text.trim().isEmpty) return;
     ref.read(chatProvider.notifier).sendMessage(text.trim());
     _messageController.clear();
-    _scrollToBottom();
+    _scrollToBottom(force: true);
   }
 
   void _handleSaveToMemory(String text) {
     ref.read(aiMemoriesProvider.notifier).addMemory(text);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text("Saved fact/preference to AI Tutor Memory! 🧠"),
+        content: Text("Saved to memory"),
         duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _handleSpeakMessage(String text) {
+    ref.read(elevenLabsServiceProvider).speak(text);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text("Reading response aloud"),
+        duration: Duration(seconds: 1),
       ),
     );
   }
@@ -104,6 +140,8 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
   @override
   Widget build(BuildContext context) {
     final messages = ref.watch(chatProvider);
+    final isLoading = ref.watch(isChatLoadingProvider);
+    final userProfile = ref.watch(userProfileProvider);
     final courses = ref.watch(coursesProvider);
     final selectedCourse = ref.watch(selectedCourseProvider);
     final tutorMode = ref.watch(tutorModeProvider);
@@ -113,7 +151,15 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
     final memories = ref.watch(aiMemoriesProvider);
     final activeMemoriesCount = memories.where((m) => m.isEnabled).length;
 
-    _scrollToBottom();
+    // Auto-scroll only on newly appended messages or when loading begins.
+    if (messages.length != _lastMessageCount || (isLoading && !_wasLoading)) {
+      final added = messages.length > _lastMessageCount;
+      _lastMessageCount = messages.length;
+      _wasLoading = isLoading;
+      _scrollToBottom(force: added && messages.isNotEmpty && messages.last.isUser);
+    } else {
+      _wasLoading = isLoading;
+    }
 
     return Scaffold(
       appBar: AITutorHeader(
@@ -125,7 +171,7 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
           sessionsNotifier.createNewSession();
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text("Started a fresh New Chat session! 🚀"),
+              content: Text("Started new session"),
               duration: Duration(seconds: 1),
             ),
           );
@@ -137,7 +183,7 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
           ref.read(isVoiceEnabledProvider.notifier).state = newState;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(newState ? "Voice Speech Enabled 🔊" : "Voice Speech Muted 🔇"),
+              content: Text(newState ? "Voice enabled" : "Voice muted"),
               duration: const Duration(seconds: 1),
             ),
           );
@@ -145,34 +191,10 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
       ),
       body: Column(
         children: [
-          // Unified Control Bar: Action pills, Course context chips, Mode selector
           AITutorControlBar(
-            activeMemoryCount: activeMemoriesCount,
-            isVoiceEnabled: isVoiceEnabled,
             courses: courses,
             selectedCourse: selectedCourse,
             currentTutorMode: tutorMode,
-            onNewChat: () {
-              sessionsNotifier.createNewSession();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text("Created New Chat session! 🚀"),
-                  duration: Duration(seconds: 1),
-                ),
-              );
-            },
-            onOpenMemory: () => _openAIMemoryModal(context),
-            onOpenHistory: () => _openChatHistoryModal(context),
-            onToggleVoice: () {
-              final newState = !isVoiceEnabled;
-              ref.read(isVoiceEnabledProvider.notifier).state = newState;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(newState ? "Voice Speech Enabled 🔊" : "Voice Speech Muted 🔇"),
-                  duration: const Duration(seconds: 1),
-                ),
-              );
-            },
             onCourseSelected: (c) {
               ref.read(selectedCourseProvider.notifier).state = c;
             },
@@ -180,20 +202,27 @@ class _AITutorScreenState extends ConsumerState<AITutorScreen> {
               ref.read(tutorModeProvider.notifier).state = modeId;
             },
           ),
-
-          // Responsive Centered Chat Messages Feed
           Expanded(
             child: ChatMessageList(
               scrollController: _scrollController,
               messages: messages,
+              isLoading: isLoading,
+              showJumpToBottom: _showJumpToBottom,
+              userProfile: userProfile,
+              selectedCourse: selectedCourse,
+              tutorModeId: tutorMode,
               onSaveToMemory: _handleSaveToMemory,
+              onSelectPrompt: _handleSendMessage,
+              onSpeak: _handleSpeakMessage,
+              onJumpToBottom: () => _scrollToBottom(force: true),
             ),
           ),
-
-          // Responsive Floating Input Field
           ChatInputField(
             controller: _messageController,
             isListening: _isListening,
+            isLoading: isLoading,
+            selectedCourse: selectedCourse,
+            tutorModeId: tutorMode,
             onToggleListen: _handleToggleListening,
             onSendMessage: _handleSendMessage,
           ),

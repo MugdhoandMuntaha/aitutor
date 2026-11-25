@@ -115,7 +115,7 @@ class SupabaseService {
         pageCount: json['page_count'] ?? 1,
         chunkCount: json['chunk_count'] ?? 0,
         createdAt: DateTime.tryParse(json['created_at'] ?? '') ?? DateTime.now(),
-        fullContent: json['full_content'],
+        fileUrl: json['file_url']?.toString(),
       )).toList();
     } catch (e) {
       debugPrint("❌ Supabase fetchDocuments error: $e");
@@ -132,10 +132,10 @@ class SupabaseService {
         'id': validId,
         'course_id': validCourseId,
         'title': doc.title,
+        if (doc.fileUrl != null && doc.fileUrl!.isNotEmpty) 'file_url': doc.fileUrl,
         'file_type': doc.fileType,
         'page_count': doc.pageCount,
         'chunk_count': doc.chunkCount,
-        if (doc.fullContent != null) 'full_content': doc.fullContent,
       });
       debugPrint("✅ Saved document $validId to Supabase");
     } catch (e) {

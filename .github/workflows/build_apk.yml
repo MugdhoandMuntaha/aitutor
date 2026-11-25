@@ -35,6 +35,16 @@ jobs:
           echo "flutter.sdk=$FLUTTER_ROOT" > aitutor/android/local.properties
           echo "sdk.dir=$ANDROID_HOME" >> aitutor/android/local.properties
 
+      - name: Prepare .env for Flutter asset bundle
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          if [ -n "$ENV_FILE" ]; then
+            printf '%s\n' "$ENV_FILE" > aitutor/.env
+          else
+            cp aitutor/.env.example aitutor/.env
+          fi
+
       - name: Install Flutter Dependencies
         run: |
           cd aitutor

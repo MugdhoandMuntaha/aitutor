@@ -3,8 +3,8 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../shared/models/course_model.dart';
 
 /// Interactive chip selector for filtering AI knowledge base context by course.
-/// Follows Single Responsibility Principle (SRP).
-/// Guarantees high-contrast typography and clear active state indicators.
+/// Follows UX best practices: 8px touch spacing, clear active state beyond color,
+/// full-title tooltips on course codes, and semantic selection metadata.
 class CourseFilterChips extends StatelessWidget {
   final List<CourseModel> courses;
   final CourseModel? selectedCourse;
@@ -28,26 +28,24 @@ class CourseFilterChips extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          // "All Courses" Pill
           _buildChip(
             context: context,
             label: "All Courses",
-            icon: Icons.auto_stories_rounded,
+            tooltip: "Search across all uploaded course materials",
+            icon: Icons.auto_stories_outlined,
             isSelected: isAllSelected,
             onTap: () => onCourseSelected(null),
             isDark: isDark,
           ),
-          const SizedBox(width: 8),
-
-          // Individual Course Pills
           ...courses.map((course) {
             final isSelected = selectedCourse?.id == course.id;
             return Padding(
-              padding: const EdgeInsets.only(right: 8.0),
+              padding: const EdgeInsets.only(left: 8),
               child: _buildChip(
                 context: context,
                 label: course.code,
-                icon: Icons.book_rounded,
+                tooltip: "${course.code}: ${course.title}",
+                icon: Icons.menu_book_outlined,
                 isSelected: isSelected,
                 onTap: () => onCourseSelected(isSelected ? null : course),
                 isDark: isDark,
@@ -62,68 +60,74 @@ class CourseFilterChips extends StatelessWidget {
   Widget _buildChip({
     required BuildContext context,
     required String label,
+    required String tooltip,
     required IconData icon,
     required bool isSelected,
     required VoidCallback onTap,
     required bool isDark,
   }) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOutCubic,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: isSelected
-            ? [
-                BoxShadow(
-                  color: AppTheme.primaryIndigo.withValues(alpha: 0.35),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ]
-            : null,
-      ),
-      child: Material(
-        color: isSelected
-            ? AppTheme.primaryIndigo
-            : (isDark ? AppTheme.darkCard : Colors.white),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(
-            color: isSelected
-                ? AppTheme.primaryIndigo
-                : (isDark
-                    ? AppTheme.darkCardBorder
-                    : AppTheme.lightCardBorder.withValues(alpha: 0.8)),
-            width: isSelected ? 1.5 : 1.0,
+    final accent = isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 350),
+        child: Material(
+          color: isSelected
+              ? accent.withValues(alpha: 0.12)
+              : (isDark ? AppTheme.darkCard : AppTheme.lightSurface),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(
+              color: isSelected
+                  ? accent.withValues(alpha: 0.45)
+                  : (isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.08)),
+              width: 1.0,
+            ),
           ),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 15,
-                  color: isSelected
-                      ? Colors.white
-                      : (isDark ? AppTheme.accentCyan : AppTheme.primaryIndigo),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: AnimatedContainer(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 150),
+              curve: Curves.easeOutCubic,
+              constraints: const BoxConstraints(minHeight: 36),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isSelected ? Icons.check_rounded : icon,
+                    size: 15,
                     color: isSelected
-                        ? Colors.white
-                        : (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B)),
+                        ? accent
+                        : (isDark
+                            ? AppTheme.darkTextSecondary
+                            : AppTheme.lightTextSecondary),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                      color: isSelected
+                          ? accent
+                          : (isDark
+                              ? AppTheme.darkTextPrimary
+                              : AppTheme.lightTextPrimary),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

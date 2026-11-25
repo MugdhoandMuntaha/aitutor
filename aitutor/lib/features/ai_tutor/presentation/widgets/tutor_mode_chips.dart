@@ -3,8 +3,8 @@ import '../../../../core/theme/app_theme.dart';
 import '../../domain/models/tutor_mode.dart';
 
 /// Interactive chips for selecting the AI Tutor pedagogy mode.
-/// Follows Open/Closed Principle (OCP) and Single Responsibility Principle (SRP).
-/// Guarantees high-contrast, fully visible typography and rich iconography in both light and dark themes.
+/// Follows UX best practices: semantic selection state, 8px spacing,
+/// non-color selection cues, and accessible descriptions.
 class TutorModeChips extends StatelessWidget {
   final String currentModeId;
   final ValueChanged<String> onModeChanged;
@@ -18,6 +18,8 @@ class TutorModeChips extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -26,65 +28,64 @@ class TutorModeChips extends StatelessWidget {
       child: Row(
         children: TutorMode.allModes.map((mode) {
           final isSelected = mode.id == currentModeId;
-          final accent = mode.accentColor;
 
           return Padding(
             padding: const EdgeInsets.only(right: 8.0),
-            child: Tooltip(
-              message: mode.description,
-              waitDuration: const Duration(milliseconds: 400),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: isSelected
-                      ? [
-                          BoxShadow(
-                            color: accent.withValues(alpha: 0.35),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
-                        ]
-                      : null,
-                ),
+            child: Semantics(
+              button: true,
+              selected: isSelected,
+              label: '${mode.label}: ${mode.description}',
+              child: Tooltip(
+                message: mode.description,
+                waitDuration: const Duration(milliseconds: 350),
                 child: Material(
                   color: isSelected
-                      ? accent
-                      : (isDark ? AppTheme.darkCard : Colors.white),
+                      ? accent.withValues(alpha: 0.12)
+                      : (isDark ? AppTheme.darkCard : AppTheme.lightSurface),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(8),
                     side: BorderSide(
                       color: isSelected
-                          ? accent
+                          ? accent.withValues(alpha: 0.45)
                           : (isDark
-                              ? AppTheme.darkCardBorder
-                              : AppTheme.lightCardBorder.withValues(alpha: 0.8)),
-                      width: isSelected ? 1.5 : 1.0,
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.08)),
+                      width: 1.0,
                     ),
                   ),
                   child: InkWell(
                     onTap: () => onModeChanged(mode.id),
-                    borderRadius: BorderRadius.circular(14),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    borderRadius: BorderRadius.circular(8),
+                    child: AnimatedContainer(
+                      duration: disableAnimations
+                          ? Duration.zero
+                          : const Duration(milliseconds: 150),
+                      curve: Curves.easeOutCubic,
+                      constraints: const BoxConstraints(minHeight: 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            mode.icon,
-                            size: 16,
-                            color: isSelected ? Colors.white : accent,
+                            isSelected ? Icons.check_rounded : mode.icon,
+                            size: 15,
+                            color: isSelected
+                                ? accent
+                                : (isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary),
                           ),
-                          const SizedBox(width: 7),
+                          const SizedBox(width: 6),
                           Text(
                             mode.label,
                             style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                              fontSize: 12.5,
+                              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
                               color: isSelected
-                                  ? Colors.white
-                                  : (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B)),
+                                  ? accent
+                                  : (isDark
+                                      ? AppTheme.darkTextPrimary
+                                      : AppTheme.lightTextPrimary),
                             ),
                           ),
                         ],

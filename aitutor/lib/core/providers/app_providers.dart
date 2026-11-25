@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,6 +20,7 @@ import '../../shared/models/ai_memory_model.dart';
 import '../../shared/models/quiz_model.dart';
 import '../../shared/models/user_profile_model.dart';
 import '../../shared/models/study_task_model.dart';
+import '../../features/courses/domain/course_file_type.dart';
 
 // Services
 final geminiServiceProvider = Provider<GeminiService>((ref) => GeminiService());
@@ -93,12 +94,11 @@ class UserProfileNotifier extends StateNotifier<UserProfileModel> {
     try {
       final remote = await SupabaseService.fetchUserProfile();
       if (remote != null) {
-        String? mergedPath = remote.avatarPath;
-        if (state.avatarPath != null && state.avatarPath!.isNotEmpty) {
-          final isUrl = state.avatarPath!.startsWith('http://') || state.avatarPath!.startsWith('https://');
-          if (isUrl || File(state.avatarPath!).existsSync()) {
-            mergedPath = state.avatarPath;
-          }
+        String? mergedPath = _isRenderableAvatarPath(remote.avatarPath)
+            ? remote.avatarPath
+            : null;
+        if (_isRenderableAvatarPath(state.avatarPath)) {
+          mergedPath = state.avatarPath;
         }
         state = remote.copyWith(avatarPath: mergedPath);
         _saveToSharedPreferences(state);
@@ -106,6 +106,24 @@ class UserProfileNotifier extends StateNotifier<UserProfileModel> {
     } catch (e) {
       debugPrint("⚠️ Supabase profile sync error: $e");
     }
+  }
+
+  bool _isRenderableAvatarPath(String? path) {
+    if (path == null || path.isEmpty) return false;
+    if (path.startsWith('data:image/') ||
+        path.startsWith('http://') ||
+        path.startsWith('https://') ||
+        path.startsWith('blob:')) {
+      return true;
+    }
+    if (!kIsWeb) {
+      try {
+        return File(path).existsSync();
+      } catch (_) {
+        return false;
+      }
+    }
+    return false;
   }
 
   Future<void> _saveToSharedPreferences(UserProfileModel profile) async {
@@ -151,30 +169,61 @@ class UserProfileNotifier extends StateNotifier<UserProfileModel> {
     SupabaseService.saveUserProfile(state);
   }
 
-  Future<void> setAvatarPath(String sourcePath) async {
+  Future<void> setAvatarBytes(
+    Uint8List bytes, {
+    String? extension,
+    String? sourcePath,
+  }) async {
     try {
-      final appDocDir = await getApplicationDocumentsDirectory();
-      final ext = sourcePath.contains('.') ? sourcePath.split('.').last : 'png';
-      final savedFile = File('${appDocDir.path}/profile_avatar.$ext');
+      final previousAvatar = state.avatarPath;
+      final rawExt = (extension ??
+              (sourcePath != null && sourcePath.contains('.')
+                  ? sourcePath.split('.').last
+                  : 'png'))
+          .toLowerCase();
+      final mimeSubType = rawExt == 'jpg' ? 'jpeg' : rawExt;
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      String persistentPath = 'data:image/$mimeSubType;base64,${base64Encode(bytes)}';
+
+      if (!kIsWeb) {
+        final appDocDir = await getApplicationDocumentsDirectory();
+        final savedFile = File('${appDocDir.path}/profile_avatar_$timestamp.$rawExt');
+        await savedFile.writeAsBytes(bytes, flush: true);
+        persistentPath = savedFile.path;
+      }
+
+      if (CloudflareR2Service.isConfigured) {
+        final uploadedUrl = await CloudflareR2Service.uploadBytes(
+          remotePath: 'avatars/profile_${state.id}_$timestamp.$rawExt',
+          bytes: bytes,
+          contentType: 'image/$mimeSubType',
+        );
+        if (uploadedUrl != null && uploadedUrl.isNotEmpty) {
+          persistentPath = uploadedUrl;
+          if (previousAvatar != null &&
+              previousAvatar.startsWith('http') &&
+              previousAvatar != uploadedUrl) {
+            CloudflareR2Service.deleteObject(previousAvatar);
+          }
+        }
+      }
+
+      state = state.copyWith(avatarPath: persistentPath);
+      await _saveToSharedPreferences(state);
+      await SupabaseService.saveUserProfile(state);
+    } catch (e) {
+      debugPrint("❌ Error persisting avatar bytes: $e");
+    }
+  }
+
+  Future<void> setAvatarPath(String sourcePath) async {
+    if (kIsWeb) return;
+    try {
       final sourceFile = File(sourcePath);
-
       if (await sourceFile.exists()) {
-        await sourceFile.copy(savedFile.path);
-        final persistentPath = savedFile.path;
-
-        // Try R2 upload in background
-        CloudflareR2Service.uploadFile(
-          remotePath: 'avatars/profile_${state.id}.$ext',
-          file: savedFile,
-          contentType: 'image/$ext',
-        );
-
-        state = state.copyWith(
-          avatarPath: persistentPath,
-        );
-
-        await _saveToSharedPreferences(state);
-        await SupabaseService.saveUserProfile(state);
+        final bytes = await sourceFile.readAsBytes();
+        final ext = sourcePath.contains('.') ? sourcePath.split('.').last : 'png';
+        await setAvatarBytes(bytes, extension: ext, sourcePath: sourcePath);
       }
     } catch (e) {
       debugPrint("❌ Error persisting avatar path: $e");
@@ -182,6 +231,7 @@ class UserProfileNotifier extends StateNotifier<UserProfileModel> {
   }
 
   Future<void> setAvatarPreset(String preset) async {
+    final previousAvatar = state.avatarPath;
     state = UserProfileModel(
       id: state.id,
       fullName: state.fullName,
@@ -197,6 +247,9 @@ class UserProfileNotifier extends StateNotifier<UserProfileModel> {
     );
     await _saveToSharedPreferences(state);
     await SupabaseService.saveUserProfile(state);
+    if (previousAvatar != null && previousAvatar.startsWith('http')) {
+      CloudflareR2Service.deleteObject(previousAvatar);
+    }
   }
 
   void incrementStudyTime(int minutes) {
@@ -320,6 +373,9 @@ final coursesProvider = StateNotifierProvider<CoursesNotifier, List<CourseModel>
   return CoursesNotifier();
 });
 
+// In-memory cache of uploaded/fetched raw binary bytes keyed by document ID for instant previews.
+final documentBytesCacheProvider = StateProvider<Map<String, Uint8List>>((ref) => const {});
+
 // -------------------------------------------------------------
 // Documents Notifier - Full Local & Cloud Persistence
 // -------------------------------------------------------------
@@ -360,7 +416,11 @@ class DocumentsNotifier extends StateNotifier<List<DocumentModel>> {
       if (remoteDocs.isNotEmpty) {
         final Map<String, DocumentModel> docMap = {for (final d in localDocs) d.id: d};
         for (final rd in remoteDocs) {
-          docMap[rd.id] = rd;
+          final existing = docMap[rd.id];
+          docMap[rd.id] = rd.copyWith(
+            fullContent: rd.fullContent ?? existing?.fullContent,
+            fileUrl: rd.fileUrl ?? existing?.fileUrl,
+          );
         }
         final merged = docMap.values.toList();
         state = merged;
@@ -370,16 +430,43 @@ class DocumentsNotifier extends StateNotifier<List<DocumentModel>> {
       debugPrint("⚠️ Supabase fetchDocuments error: $e");
     }
 
+    // Hydrate missing document text from Cloudflare R2 and index for RAG.
     final ragEngine = ref.read(ragEngineProvider);
+    bool hydratedAny = false;
+    final hydratedDocs = <DocumentModel>[];
+
     for (final doc in state) {
-      if (doc.fullContent != null && doc.fullContent!.isNotEmpty) {
+      String? content = doc.fullContent;
+      if ((content == null || content.isEmpty) && CloudflareR2Service.isConfigured) {
+        content = await CloudflareR2Service.fetchTextContent('documents/${doc.id}.txt');
+        if ((content == null || content.isEmpty) &&
+            doc.fileUrl != null &&
+            (doc.fileUrl!.endsWith('.txt') || doc.fileUrl!.endsWith('.md'))) {
+          content = await CloudflareR2Service.fetchTextContent(doc.fileUrl!);
+        }
+        if (content != null && content.isNotEmpty) {
+          hydratedAny = true;
+          hydratedDocs.add(doc.copyWith(fullContent: content));
+        } else {
+          hydratedDocs.add(doc);
+        }
+      } else {
+        hydratedDocs.add(doc);
+      }
+
+      if (content != null && content.isNotEmpty) {
         await ragEngine.processAndChunkDocument(
           documentId: doc.id,
           courseId: doc.courseId,
           documentTitle: doc.title,
-          fullText: doc.fullContent!,
+          fullText: content,
         );
       }
+    }
+
+    if (hydratedAny) {
+      state = hydratedDocs;
+      await _saveToSharedPreferences(state);
     }
   }
 
@@ -388,14 +475,19 @@ class DocumentsNotifier extends StateNotifier<List<DocumentModel>> {
     required String title,
     required String fullText,
     int? pageCountOverride,
+    Uint8List? rawFileBytes,
+    String? fileName,
   }) async {
     final docId = const Uuid().v4();
-    
+
     int pageCount;
     if (pageCountOverride != null && pageCountOverride > 0) {
       pageCount = pageCountOverride;
     } else {
-      final pageMarkerMatches = RegExp(r'\[Page\s*\d+\]|---+\s*Page\s*\d+|Page\s+\d+:\s*|\f', caseSensitive: false).allMatches(fullText).length;
+      final pageMarkerMatches = RegExp(
+        r'\[Page\s*\d+\]|---+\s*Page\s*\d+|Page\s+\d+:\s*|\f',
+        caseSensitive: false,
+      ).allMatches(fullText).length;
       if (pageMarkerMatches > 0) {
         pageCount = pageMarkerMatches;
       } else {
@@ -412,32 +504,51 @@ class DocumentsNotifier extends StateNotifier<List<DocumentModel>> {
       fullText: fullText,
     );
 
+    // Upload extracted study text + optional original binary file to Cloudflare R2.
+    String? uploadedFileUrl = await CloudflareR2Service.uploadBytes(
+      remotePath: 'documents/$docId.txt',
+      bytes: Uint8List.fromList(utf8.encode(fullText)),
+      contentType: 'text/plain; charset=utf-8',
+    );
+
+    final effectiveName = fileName ?? title;
+    final resolvedExt = CourseFileTypeResolver.extractExtension(effectiveName);
+    if (rawFileBytes != null && rawFileBytes.isNotEmpty) {
+      // Cache bytes immediately so PDF/image/doc preview works instantaneously.
+      ref.read(documentBytesCacheProvider.notifier).update(
+        (cache) => {...cache, docId: rawFileBytes},
+      );
+      await _persistLocalBinaryBytes(docId, rawFileBytes);
+      final rawUrl = await CloudflareR2Service.uploadBytes(
+        remotePath: 'documents/$docId/$effectiveName',
+        bytes: rawFileBytes,
+        contentType: CourseFileTypeResolver.mimeTypeForName(effectiveName),
+      );
+      if (rawUrl != null && rawUrl.isNotEmpty) {
+        uploadedFileUrl = rawUrl;
+      }
+    }
+
     final newDoc = DocumentModel(
       id: docId,
       courseId: courseId,
       title: title,
-      fileType: title.toLowerCase().endsWith('.pdf') ? 'pdf' : 'txt',
+      fileType: resolvedExt,
       pageCount: pageCount > 0 ? pageCount : 1,
       chunkCount: chunks.length,
       createdAt: DateTime.now(),
       fullContent: fullText,
+      fileUrl: uploadedFileUrl,
     );
 
     state = [newDoc, ...state];
     await _saveToSharedPreferences(state);
 
-    // Backup full document file payload to Cloudflare R2 10GB free storage
-    CloudflareR2Service.uploadBytes(
-      remotePath: 'documents/$docId.txt',
-      bytes: Uint8List.fromList(utf8.encode(fullText)),
-      contentType: 'text/plain',
-    );
-
-    SupabaseService.saveDocument(newDoc);
+    await SupabaseService.saveDocument(newDoc);
 
     // Save chunks & embeddings to Supabase DB
     for (final chunk in chunks) {
-      SupabaseService.saveChunk(
+      await SupabaseService.saveChunk(
         id: chunk.id,
         documentId: docId,
         courseId: courseId,
@@ -499,9 +610,70 @@ class DocumentsNotifier extends StateNotifier<List<DocumentModel>> {
   }
 
   void deleteDocument(String id) {
+    final target = state.where((d) => d.id == id).firstOrNull;
     state = state.where((d) => d.id != id).toList();
+    ref.read(documentBytesCacheProvider.notifier).update((cache) {
+      if (!cache.containsKey(id)) return cache;
+      final next = Map<String, Uint8List>.from(cache)..remove(id);
+      return next;
+    });
+    _removeLocalBinaryBytes(id);
     _saveToSharedPreferences(state);
     SupabaseService.deleteDocument(id);
+    CloudflareR2Service.deleteObject('documents/$id.txt');
+    if (target?.fileUrl != null && target!.fileUrl!.isNotEmpty) {
+      CloudflareR2Service.deleteObject(target.fileUrl!);
+    }
+  }
+
+  Future<void> _persistLocalBinaryBytes(String docId, Uint8List bytes) async {
+    try {
+      if (!kIsWeb) {
+        final appDocDir = await getApplicationDocumentsDirectory();
+        final dir = Directory('${appDocDir.path}/course_files');
+        if (!await dir.exists()) await dir.create(recursive: true);
+        await File('${dir.path}/$docId.bin').writeAsBytes(bytes, flush: true);
+      } else if (bytes.length <= 1500000) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('doc_bytes_$docId', base64Encode(bytes));
+      }
+    } catch (e) {
+      debugPrint("⚠️ Local document bytes cache skipped: $e");
+    }
+  }
+
+  static Future<Uint8List?> readLocalBinaryBytes(String docId) async {
+    try {
+      if (!kIsWeb) {
+        final appDocDir = await getApplicationDocumentsDirectory();
+        final file = File('${appDocDir.path}/course_files/$docId.bin');
+        if (await file.exists()) {
+          return await file.readAsBytes();
+        }
+      } else {
+        final prefs = await SharedPreferences.getInstance();
+        final encoded = prefs.getString('doc_bytes_$docId');
+        if (encoded != null && encoded.isNotEmpty) {
+          return base64Decode(encoded);
+        }
+      }
+    } catch (e) {
+      debugPrint("⚠️ Local document bytes read error: $e");
+    }
+    return null;
+  }
+
+  Future<void> _removeLocalBinaryBytes(String docId) async {
+    try {
+      if (!kIsWeb) {
+        final appDocDir = await getApplicationDocumentsDirectory();
+        final file = File('${appDocDir.path}/course_files/$docId.bin');
+        if (await file.exists()) await file.delete();
+      } else {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('doc_bytes_$docId');
+      }
+    } catch (_) {}
   }
 }
 
@@ -603,6 +775,9 @@ final aiMemoriesProvider = StateNotifierProvider<AIMemoriesNotifier, List<AIMemo
   return AIMemoriesNotifier();
 });
 
+// Chat loading state provider for reactive thinking/loading feedback
+final isChatLoadingProvider = StateProvider<bool>((ref) => false);
+
 // -------------------------------------------------------------
 // Chat Messages Notifier
 // -------------------------------------------------------------
@@ -623,10 +798,10 @@ class ChatNotifier extends StateNotifier<List<ChatMessage>> {
     state = messages;
   }
 
-  bool isLoading = false;
+  bool get isLoading => ref.read(isChatLoadingProvider);
 
   Future<void> sendMessage(String question) async {
-    if (question.trim().isEmpty) return;
+    if (question.trim().isEmpty || ref.read(isChatLoadingProvider)) return;
 
     final userMsg = ChatMessage(
       id: const Uuid().v4(),
@@ -639,7 +814,7 @@ class ChatNotifier extends StateNotifier<List<ChatMessage>> {
     SupabaseService.saveChatMessage(userMsg);
     ref.read(userProfileProvider.notifier).incrementStudyTime(2);
     ref.read(chatSessionsProvider.notifier).updateCurrentSessionMessages(state);
-    isLoading = true;
+    ref.read(isChatLoadingProvider.notifier).state = true;
 
     try {
       final selectedCourse = ref.read(selectedCourseProvider);
@@ -690,7 +865,7 @@ class ChatNotifier extends StateNotifier<List<ChatMessage>> {
       SupabaseService.saveChatMessage(errorMsg);
       ref.read(chatSessionsProvider.notifier).updateCurrentSessionMessages(state);
     } finally {
-      isLoading = false;
+      ref.read(isChatLoadingProvider.notifier).state = false;
     }
   }
 
@@ -735,7 +910,7 @@ class ChatSessionsNotifier extends StateNotifier<List<ChatSessionModel>> {
     }
 
     // Default initial session
-    createNewSession(title: "Welcome to AI Tutor 👋");
+    createNewSession(title: "BAUST AI");
   }
 
   Future<void> _saveSessions() async {
@@ -793,7 +968,7 @@ class ChatSessionsNotifier extends StateNotifier<List<ChatSessionModel>> {
     if (activeSessionId == null) return;
     
     String sessionTitle = activeSession?.title ?? "New Chat";
-    if ((sessionTitle == "New Chat" || sessionTitle == "Welcome to AI Tutor 👋") && messages.any((m) => m.isUser)) {
+    if ((sessionTitle == "New Chat" || sessionTitle == "BAUST AI") && messages.any((m) => m.isUser)) {
       final firstUserMsg = messages.firstWhere((m) => m.isUser).text;
       sessionTitle = firstUserMsg.length > 28 ? "${firstUserMsg.substring(0, 28)}..." : firstUserMsg;
     }

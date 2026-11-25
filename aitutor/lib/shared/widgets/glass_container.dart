@@ -24,12 +24,12 @@ class GlassContainer extends StatelessWidget {
     this.height,
     this.padding,
     this.margin,
-    this.borderRadius = 20.0,
-    this.blur = 16.0,
+    this.borderRadius = 14.0,
+    this.blur = 0.0,
     this.opacityColor,
-    this.opacity = 0.15,
+    this.opacity = 1.0,
     this.borderColor,
-    this.borderWidth = 1.2,
+    this.borderWidth = 1.0,
     this.boxShadow,
     this.onTap,
     this.gradient,
@@ -38,25 +38,20 @@ class GlassContainer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final baseColor = opacityColor ?? (isDark ? Colors.white : Colors.white);
-    final effectiveOpacity = opacityColor != null
-        ? opacity
-        : (isDark ? 0.08 : 0.45);
+    final baseColor = opacityColor ?? (isDark ? const Color(0xFF19191B) : Colors.white);
+    final effectiveOpacity = opacityColor != null ? opacity : 1.0;
 
     final effectiveBorderColor = borderColor ??
         (isDark
-            ? Colors.white.withValues(alpha: 0.18)
-            : Colors.white.withValues(alpha: 0.65));
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.08));
 
     final effectiveBoxShadow = boxShadow ??
         [
           BoxShadow(
-            color: isDark
-                ? Colors.black.withValues(alpha: 0.35)
-                : Colors.indigo.withValues(alpha: 0.08),
-            blurRadius: 20,
-            spreadRadius: -2,
-            offset: const Offset(0, 8),
+            color: Colors.black.withValues(alpha: isDark ? 0.20 : 0.04),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
           ),
         ];
 

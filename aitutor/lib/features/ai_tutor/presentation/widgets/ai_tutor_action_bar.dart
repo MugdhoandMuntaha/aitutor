@@ -32,39 +32,28 @@ class AITutorActionBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(
         children: [
-          // 1. + New Chat Pill (Primary Solid Button)
+          // 1. New Session Button (Primary Solid Button)
           Material(
             color: Colors.transparent,
             child: InkWell(
               onTap: onNewChat,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [AppTheme.primaryIndigo, Color(0xFF4F46E5)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.primaryIndigo.withValues(alpha: 0.35),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+                  color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(Icons.add_rounded, size: 16, color: Colors.white),
-                    SizedBox(width: 6),
+                    SizedBox(width: 5),
                     Text(
                       "New Chat",
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w500,
                         color: Colors.white,
                       ),
                     ),
@@ -75,56 +64,47 @@ class AITutorActionBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
 
-          // 2. AI Memory Pill (Cyan Accent with Badge)
+          // 2. Memory Button
           Material(
             color: Colors.transparent,
             child: InkWell(
               onTap: onOpenMemory,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
-                  color: isDark ? AppTheme.darkCard : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
+                  color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+                  borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: AppTheme.accentCyan.withValues(alpha: 0.5),
-                    width: 1.2,
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.08),
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.accentCyan.withValues(alpha: 0.12),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.psychology_rounded, size: 16, color: AppTheme.accentCyan),
-                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.bookmark_outline_rounded,
+                      size: 15,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                    ),
+                    const SizedBox(width: 5),
                     Text(
                       "Memory",
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A),
+                        fontWeight: FontWeight.w400,
+                        color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.accentCyan.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        "$activeMemoryCount",
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.accentCyan,
-                        ),
+                    const SizedBox(width: 5),
+                    Text(
+                      "$activeMemoryCount",
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
                       ),
                     ),
                   ],
@@ -134,22 +114,21 @@ class AITutorActionBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
 
-          // 3. Threads / History Pill
+          // 3. Threads / History Button
           Material(
             color: Colors.transparent,
             child: InkWell(
               onTap: onOpenHistory,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
-                  color: isDark ? AppTheme.darkCard : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
+                  color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+                  borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: isDark
-                        ? AppTheme.darkCardBorder
-                        : AppTheme.lightCardBorder.withValues(alpha: 0.8),
-                    width: 1.0,
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.08),
                   ),
                 ),
                 child: Row(
@@ -157,16 +136,16 @@ class AITutorActionBar extends StatelessWidget {
                   children: [
                     Icon(
                       Icons.history_rounded,
-                      size: 16,
-                      color: isDark ? Colors.white70 : AppTheme.lightTextSecondary,
+                      size: 15,
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5),
                     Text(
-                      "Chat History",
+                      "History",
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A),
+                        fontWeight: FontWeight.w400,
+                        color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
                       ),
                     ),
                   ],
@@ -176,26 +155,25 @@ class AITutorActionBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
 
-          // 4. Voice Audio Toggle Pill
+          // 4. Voice Audio Toggle Button
           Material(
             color: Colors.transparent,
             child: InkWell(
               onTap: onToggleVoice,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
                   color: isVoiceEnabled
-                      ? AppTheme.accentEmerald.withValues(alpha: 0.15)
-                      : (isDark ? AppTheme.darkCard : Colors.white),
-                  borderRadius: BorderRadius.circular(14),
+                      ? (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo).withValues(alpha: 0.12)
+                      : (isDark ? AppTheme.darkCard : AppTheme.lightSurface),
+                  borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: isVoiceEnabled
-                        ? AppTheme.accentEmerald
+                        ? (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo).withValues(alpha: 0.4)
                         : (isDark
-                            ? AppTheme.darkCardBorder
-                            : AppTheme.lightCardBorder.withValues(alpha: 0.8)),
-                    width: isVoiceEnabled ? 1.4 : 1.0,
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : Colors.black.withValues(alpha: 0.08)),
                   ),
                 ),
                 child: Row(
@@ -203,18 +181,20 @@ class AITutorActionBar extends StatelessWidget {
                   children: [
                     Icon(
                       isVoiceEnabled ? Icons.volume_up_rounded : Icons.volume_off_rounded,
-                      size: 16,
-                      color: isVoiceEnabled ? AppTheme.accentEmerald : Colors.grey,
+                      size: 15,
+                      color: isVoiceEnabled
+                          ? (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo)
+                          : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 5),
                     Text(
                       isVoiceEnabled ? "Voice On" : "Voice Off",
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w400,
                         color: isVoiceEnabled
-                            ? AppTheme.accentEmerald
-                            : (isDark ? Colors.white60 : AppTheme.lightTextSecondary),
+                            ? (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo)
+                            : (isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
                       ),
                     ),
                   ],

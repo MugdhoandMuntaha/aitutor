@@ -18,39 +18,63 @@ class StudyPlanScreen extends ConsumerWidget {
     final tomorrowTasks = tasks.where((t) => t.dayGroup == 'Tomorrow').toList();
     final upcomingTasks = tasks.where((t) => t.dayGroup == 'Upcoming').toList();
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 115),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Upcoming Exam Banner (Glassmorphic)
-          GlassContainer(
-            borderRadius: 20,
-            blur: 16,
-            opacity: 0.20,
-            gradient: const LinearGradient(
-              colors: [Color(0xFF6366F1), Color(0xFF4F46E5)],
+          // Exam / Study Planner Banner
+          Container(
+            decoration: BoxDecoration(
+              color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.08),
+              ),
             ),
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                const Icon(Icons.event_available, color: Colors.white, size: 36),
-                const SizedBox(width: 14),
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo).withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.event_available_rounded,
+                    color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        activeCourse != null ? "${activeCourse.title} Exam Prep" : "AI Adaptive Study Planner",
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                        activeCourse != null ? "${activeCourse.title} Plan" : "Study Planner",
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text(
                         activeCourse != null
-                            ? "Course Code: ${activeCourse.code} • Active Semester: ${activeCourse.semester}"
-                            : "Add your courses and materials to build a personalized study plan.",
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12),
+                            ? "${activeCourse.code} • ${activeCourse.semester}"
+                            : "Personalized study milestones based on course materials",
+                        style: TextStyle(
+                          color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                        ),
                       ),
                     ],
                   ),

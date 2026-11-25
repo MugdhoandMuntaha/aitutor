@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
@@ -6,8 +5,10 @@ import 'package:file_picker/file_picker.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../core/config/env_config.dart';
+import '../../../core/services/r2_storage_service.dart';
 import '../../../shared/models/user_profile_model.dart';
 import '../../../shared/widgets/glass_container.dart';
+import '../../../shared/widgets/profile_avatar.dart';
 import '../../ai_tutor/domain/models/tutor_mode.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -25,6 +26,7 @@ class ProfileScreen extends ConsumerWidget {
     final avgMastery = courses.isEmpty
         ? 0
         : (courses.map((c) => c.masteryScore).reduce((a, b) => a + b) / courses.length).round();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
       appBar: AppBar(
@@ -39,76 +41,93 @@ class ProfileScreen extends ConsumerWidget {
       ),
       body: SingleChildScrollView(
         physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 115),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. iOS 26 Glassmorphic Profile Header Card
-            GlassContainer(
-              borderRadius: 24,
-              blur: 20,
-              opacity: 0.20,
-              gradient: const LinearGradient(
-                colors: [Color(0xFF4F46E5), Color(0xFF6366F1)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+            // 1. Clean Academic Profile Header Card
+            Container(
+              decoration: BoxDecoration(
+                color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.08),
+                ),
               ),
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(18),
               child: Row(
                 children: [
                   Stack(
                     children: [
-                      _buildAvatarDisplay(profile, radius: 36),
+                      ProfileAvatar(profile: profile, radius: 32),
                       Positioned(
                         right: 0,
                         bottom: 0,
                         child: GestureDetector(
                           onTap: () => _showAvatarPickerModal(context, ref, profile),
                           child: Container(
-                            padding: const EdgeInsets.all(5),
-                            decoration: const BoxDecoration(
-                              color: AppTheme.accentEmerald,
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.camera_alt, color: Colors.white, size: 14),
+                            child: const Icon(Icons.camera_alt, color: Colors.white, size: 12),
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          profile.fullName,
-                          style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          profile.major,
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13, fontWeight: FontWeight.w500),
+                          profile.fullName.isNotEmpty ? profile.fullName : "Student",
+                          style: TextStyle(
+                            color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          profile.university,
-                          style: TextStyle(color: Colors.white.withValues(alpha: 0.75), fontSize: 11),
+                          profile.major.isNotEmpty ? profile.major : "Academic Workspace",
+                          style: TextStyle(
+                            color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w400,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 8),
+                        if (profile.university.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            profile.university,
+                            style: TextStyle(
+                              color: isDark ? AppTheme.darkTextTertiary : AppTheme.lightTextTertiary,
+                              fontSize: 11,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        const SizedBox(height: 6),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.25),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
+                            color: (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo).withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             profile.academicYear,
-                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                            style: TextStyle(
+                              color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ],
@@ -194,20 +213,20 @@ class ProfileScreen extends ConsumerWidget {
                   RadioListTile<ThemeMode>(
                     value: ThemeMode.light,
                     groupValue: themeMode,
-                    title: const Text("Light Glass Theme (Default)", style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: const Text("Crisp, clean iOS glass light design"),
-                    secondary: const Icon(Icons.wb_sunny_outlined, color: AppTheme.accentAmber),
+                    title: const Text("Light Theme", style: TextStyle(fontWeight: FontWeight.w500)),
+                    subtitle: const Text("Graphite neutral light surface"),
+                    secondary: const Icon(Icons.wb_sunny_outlined, size: 20),
                     onChanged: (val) {
                       if (val != null) ref.read(themeModeProvider.notifier).state = val;
                     },
                   ),
-                  Divider(height: 1, color: Theme.of(context).dividerColor),
+                  Divider(height: 1, color: Theme.of(context).dividerColor.withValues(alpha: 0.5)),
                   RadioListTile<ThemeMode>(
                     value: ThemeMode.dark,
                     groupValue: themeMode,
-                    title: const Text("Dark Glass Mode", style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: const Text("Sleek dark glass theme for night study sessions"),
-                    secondary: const Icon(Icons.nightlight_round, color: AppTheme.primaryIndigo),
+                    title: const Text("Dark Theme", style: TextStyle(fontWeight: FontWeight.w500)),
+                    subtitle: const Text("Graphite neutral dark surface"),
+                    secondary: const Icon(Icons.nightlight_outlined, size: 20),
                     onChanged: (val) {
                       if (val != null) ref.read(themeModeProvider.notifier).state = val;
                     },
@@ -254,6 +273,14 @@ class ProfileScreen extends ConsumerWidget {
                     serviceName: "Supabase Vector PostgreSQL",
                     status: EnvConfig.supabaseUrl.isNotEmpty ? "Connected" : "Not Configured",
                     isActive: EnvConfig.supabaseUrl.isNotEmpty,
+                  ),
+                  const Divider(height: 20),
+                  _buildApiStatusRow(
+                    serviceName: "Cloudflare R2 Storage",
+                    status: CloudflareR2Service.isConfigured
+                        ? "Connected · ${EnvConfig.r2BucketName}"
+                        : "Not Configured",
+                    isActive: CloudflareR2Service.isConfigured,
                   ),
                 ],
               ),
@@ -347,56 +374,6 @@ class ProfileScreen extends ConsumerWidget {
           ],
         ),
       ),
-    );
-  }
-
-  static Widget _buildAvatarDisplay(UserProfileModel profile, {required double radius}) {
-    if (profile.avatarPath != null && profile.avatarPath!.isNotEmpty) {
-      final path = profile.avatarPath!;
-      if (path.startsWith('http://') || path.startsWith('https://')) {
-        return CircleAvatar(
-          radius: radius,
-          backgroundImage: NetworkImage(path),
-        );
-      } else {
-        final file = File(path);
-        if (file.existsSync()) {
-          return CircleAvatar(
-            radius: radius,
-            backgroundImage: FileImage(file),
-          );
-        }
-      }
-    }
-
-    IconData presetIcon = Icons.school;
-    switch (profile.avatarPreset) {
-      case 'student_male':
-        presetIcon = Icons.face;
-        break;
-      case 'student_female':
-        presetIcon = Icons.face_3;
-        break;
-      case 'scholar':
-        presetIcon = Icons.school;
-        break;
-      case 'graduate':
-        presetIcon = Icons.military_tech;
-        break;
-      case 'code':
-        presetIcon = Icons.code;
-        break;
-      case 'book':
-        presetIcon = Icons.menu_book;
-        break;
-      default:
-        presetIcon = Icons.school;
-    }
-
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: Colors.white.withValues(alpha: 0.25),
-      child: Icon(presetIcon, color: Colors.white, size: radius * 1.1),
     );
   }
 
@@ -545,10 +522,11 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   void _showAvatarPickerModal(BuildContext context, WidgetRef ref, UserProfileModel profile) {
+    final messenger = ScaffoldMessenger.of(context);
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) => GlassContainer(
+      builder: (sheetContext) => GlassContainer(
         borderRadius: 24,
         blur: 24,
         opacity: 0.85,
@@ -567,16 +545,21 @@ class ProfileScreen extends ConsumerWidget {
               title: const Text("Upload Custom Photo"),
               subtitle: const Text("Choose an image file from your device"),
               onTap: () async {
-                Navigator.pop(context);
-                final files = await FilePicker.pickFiles(
+                Navigator.pop(sheetContext);
+                final picked = await FilePicker.pickFile(
                   type: FileType.custom,
                   allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
                 );
-                if (files.isNotEmpty && files.first.path != null) {
-                  ref.read(userProfileProvider.notifier).setAvatarPath(files.first.path!);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("Profile picture updated successfully!")),
+                if (picked != null) {
+                  final bytes = await picked.readAsBytes();
+                  if (bytes.isNotEmpty) {
+                    await ref.read(userProfileProvider.notifier).setAvatarBytes(
+                          bytes,
+                          extension: picked.extension,
+                          sourcePath: picked.path,
+                        );
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text("Profile picture updated")),
                     );
                   }
                 }

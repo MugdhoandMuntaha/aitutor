@@ -4,7 +4,8 @@ import '../../../../shared/models/chat_session_model.dart';
 import '../../../../shared/models/course_model.dart';
 
 /// Top AppBar header for AI Tutor.
-/// Follows Single Responsibility Principle (SRP).
+/// Single source of truth for session actions (New Chat, History, Memory, Voice),
+/// eliminating duplicated action bars and maximizing message feed space.
 class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
   final ChatSessionModel? activeSession;
   final CourseModel? selectedCourse;
@@ -28,33 +29,38 @@ class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
   });
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight + 1);
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo;
+    final secondaryText =
+        isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary;
+    final hairline = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.08);
 
     return AppBar(
+      titleSpacing: 16,
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Container(height: 1, color: hairline),
+      ),
       title: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(7),
+            width: 32,
+            height: 32,
             decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppTheme.primaryIndigo, AppTheme.accentPurple],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: AppTheme.primaryIndigo.withValues(alpha: 0.35),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
+              color: accent.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
             ),
-            child: const Icon(Icons.auto_awesome, color: Colors.white, size: 16),
+            child: Icon(
+              Icons.school_rounded,
+              color: accent,
+              size: 17,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -63,22 +69,24 @@ class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  activeSession != null ? activeSession!.title : "AI Academic Tutor",
-                  style: const TextStyle(
+                  activeSession != null ? activeSession!.title : "Academic Tutor",
+                  style: TextStyle(
                     fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
+                    fontWeight: FontWeight.w600,
+                    color: isDark
+                        ? AppTheme.darkTextPrimary
+                        : AppTheme.lightTextPrimary,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
                   selectedCourse == null
-                      ? "All Knowledge Bases • $activeMemoryCount Memories Active"
-                      : "Course: ${selectedCourse!.code} (${selectedCourse!.title}) • $activeMemoryCount Memories",
+                      ? "All courses · $activeMemoryCount memories"
+                      : "${selectedCourse!.code} · $activeMemoryCount memories",
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: isDark ? Colors.white60 : AppTheme.lightTextSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w400,
+                    color: secondaryText,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -88,48 +96,106 @@ class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
         ],
       ),
       actions: [
-        // 1. + New Chat Quick Button
-        IconButton(
-          icon: const Icon(Icons.add_comment_rounded, color: AppTheme.primaryIndigo),
-          tooltip: "Start Fresh Chat Session",
+        _HeaderActionButton(
+          icon: Icons.add_comment_outlined,
+          tooltip: "New chat session",
+          semanticLabel: "Start new chat session",
+          color: accent,
           onPressed: onNewChat,
         ),
-
-        // 2. Chat Threads / History Button
-        IconButton(
-          icon: Icon(
-            Icons.forum_outlined,
-            color: isDark ? Colors.white70 : AppTheme.lightTextSecondary,
-          ),
-          tooltip: "Chat History Threads",
+        const SizedBox(width: 4),
+        _HeaderActionButton(
+          icon: Icons.history_rounded,
+          tooltip: "Chat history",
+          semanticLabel: "Open chat history",
+          color: secondaryText,
           onPressed: onOpenHistory,
         ),
-
-        // 3. AI Memory Button with Count Badge
-        IconButton(
-          icon: Badge(
-            label: Text(
-              "$activeMemoryCount",
-              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+        const SizedBox(width: 4),
+        Semantics(
+          button: true,
+          label: "Tutor memory, $activeMemoryCount active",
+          child: IconButton(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            icon: Badge(
+              isLabelVisible: activeMemoryCount > 0,
+              label: Text(
+                "$activeMemoryCount",
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              backgroundColor: accent,
+              textColor: Colors.white,
+              child: Icon(
+                Icons.bookmark_outline_rounded,
+                color: secondaryText,
+                size: 20,
+              ),
             ),
-            backgroundColor: AppTheme.accentCyan,
-            textColor: Colors.black,
-            child: const Icon(Icons.psychology_rounded, color: AppTheme.accentCyan),
+            tooltip: "Tutor memory ($activeMemoryCount active)",
+            onPressed: onOpenMemory,
           ),
-          tooltip: "AI Memory & Saved Preferences",
-          onPressed: onOpenMemory,
         ),
-
-        // 4. Voice Speech Toggle Button
-        IconButton(
-          icon: Icon(
-            isVoiceEnabled ? Icons.volume_up_rounded : Icons.volume_off_rounded,
-            color: isVoiceEnabled ? AppTheme.accentEmerald : Colors.grey,
+        const SizedBox(width: 4),
+        Semantics(
+          button: true,
+          toggled: isVoiceEnabled,
+          label: isVoiceEnabled
+              ? "Voice responses enabled. Tap to mute"
+              : "Voice responses muted. Tap to enable",
+          child: IconButton(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            style: isVoiceEnabled
+                ? IconButton.styleFrom(
+                    backgroundColor: accent.withValues(alpha: 0.12),
+                  )
+                : null,
+            icon: Icon(
+              isVoiceEnabled
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_outlined,
+              color: isVoiceEnabled ? accent : secondaryText,
+              size: 20,
+            ),
+            tooltip: isVoiceEnabled ? "Mute voice output" : "Enable voice output",
+            onPressed: onToggleVoice,
           ),
-          tooltip: isVoiceEnabled ? "Voice Output Active (Tap to Mute)" : "Voice Muted (Tap to Enable)",
-          onPressed: onToggleVoice,
         ),
+        const SizedBox(width: 8),
       ],
+    );
+  }
+}
+
+class _HeaderActionButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final String semanticLabel;
+  final Color color;
+  final VoidCallback onPressed;
+
+  const _HeaderActionButton({
+    required this.icon,
+    required this.tooltip,
+    required this.semanticLabel,
+    required this.color,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: IconButton(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        icon: Icon(icon, color: color, size: 20),
+        tooltip: tooltip,
+        onPressed: onPressed,
+      ),
     );
   }
 }

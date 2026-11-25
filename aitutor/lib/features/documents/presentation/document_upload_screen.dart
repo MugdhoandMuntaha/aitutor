@@ -1,11 +1,16 @@
-import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../shared/models/course_model.dart';
+import '../../courses/domain/course_file_type.dart';
 
+/// Upload screen for adding any whole study file (PDF, docs, images, notes, and other files)
+/// into a course folder, backed by Cloudflare R2 + Supabase + full-document RAG indexing.
 class DocumentUploadScreen extends ConsumerStatefulWidget {
   final CourseModel? selectedCourse;
 
@@ -18,8 +23,11 @@ class DocumentUploadScreen extends ConsumerStatefulWidget {
 class _DocumentUploadScreenState extends ConsumerState<DocumentUploadScreen> {
   final _titleController = TextEditingController();
   final _contentController = TextEditingController();
-  final _pageCountController = TextEditingController(text: "3");
   CourseModel? _course;
+  Uint8List? _pickedFileBytes;
+  String? _pickedFileName;
+  int? _detectedPageCount;
+  bool _isExtracting = false;
   bool _isProcessing = false;
   String _processingStep = "";
 
@@ -29,227 +37,351 @@ class _DocumentUploadScreenState extends ConsumerState<DocumentUploadScreen> {
     _course = widget.selectedCourse;
   }
 
-  void _updateDetectedPageCount(String text) {
-    final matches = RegExp(r'\[Page\s*\d+\]|---+\s*Page\s*\d+|Page\s+\d+:\s*|\f', caseSensitive: false).allMatches(text).length;
-    if (matches > 0) {
-      _pageCountController.text = matches.toString();
-    } else {
-      final wordCount = text.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).length;
-      if (wordCount > 0) {
-        final calculated = (wordCount / 120).ceil().clamp(1, 999);
-        _pageCountController.text = calculated.toString();
-      }
-    }
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _contentController.dispose();
+    super.dispose();
+  }
+
+  int _inferPageCountFromText(String text) {
+    final matches = RegExp(
+      r'\[Page\s*\d+\]|---+\s*Page\s*\d+|Page\s+\d+:\s*|\f',
+      caseSensitive: false,
+    ).allMatches(text).length;
+    if (matches > 0) return matches;
+    final wordCount = text.split(RegExp(r'\s+')).where((s) => s.isNotEmpty).length;
+    if (wordCount > 0) return (wordCount / 120).ceil().clamp(1, 999);
+    return 1;
   }
 
   Future<void> _pickFile() async {
     try {
-      final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['pdf', 'txt', 'docx', 'md'],
-      );
+      final file = await FilePicker.pickFile(type: FileType.any);
+      if (file == null) return;
 
-      if (files.isNotEmpty) {
-        final file = files.first;
+      setState(() {
+        _isExtracting = true;
+        _pickedFileName = file.name;
         _titleController.text = file.name;
+      });
 
-        String extractedText = "";
-        if (file.path != null && file.path!.isNotEmpty) {
-          try {
-            final f = File(file.path!);
-            if (await f.exists()) {
-              extractedText = await f.readAsString();
+      final bytes = await file.readAsBytes();
+      final ext = CourseFileTypeResolver.extractExtension(file.name);
+      final category = CourseFileTypeResolver.categoryForExtension(ext);
+
+      int detectedPages = 1;
+      String extractedText = '';
+
+      if (bytes.isNotEmpty && category == CourseFileCategory.pdf) {
+        try {
+          final pdfDoc = PdfDocument(inputBytes: bytes);
+          detectedPages = pdfDoc.pages.count;
+          final extractor = PdfTextExtractor(pdfDoc);
+          final buffer = StringBuffer();
+          for (int i = 0; i < detectedPages; i++) {
+            final pageText =
+                extractor.extractText(startPageIndex: i, endPageIndex: i).trim();
+            if (pageText.isNotEmpty) {
+              buffer.writeln('[Page ${i + 1}]');
+              buffer.writeln(pageText);
+              buffer.writeln();
             }
-          } catch (_) {}
+          }
+          pdfDoc.dispose();
+          extractedText = buffer.toString().trim();
+        } catch (e) {
+          debugPrint("⚠️ PDF text extraction fallback: $e");
         }
-
-        if (extractedText.trim().isNotEmpty) {
-          _contentController.text = extractedText;
-        } else {
-          _contentController.text = """
-[Page 1]
-${file.name} - Study Notes Ingestion
-Topic: ${file.name.replaceAll(RegExp(r'\.[a-zA-Z0-9]+$'), '')}
-
-[Page 2]
-Core Concepts:
-1. Overview and Fundamentals
-This document contains university lecture slides and textbook materials for ${file.name}.
-
-2. Key Formulas & Definitions:
-- Quantitative Analysis & Principles
-- Performance & Optimization Metrics
-
-[Page 3]
-Advanced Topics & Revision Notes:
-- Section Details & Exam Review Problems
-""";
-        }
-        _updateDetectedPageCount(_contentController.text);
+      } else if (bytes.isNotEmpty && CourseFileTypeResolver.isPlainTextExtension(ext)) {
+        extractedText = utf8.decode(bytes, allowMalformed: true);
+        detectedPages = _inferPageCountFromText(extractedText);
       }
+
+      if (!mounted) return;
+      setState(() {
+        _pickedFileBytes = bytes;
+        _detectedPageCount = detectedPages;
+        _isExtracting = false;
+        if (extractedText.isNotEmpty) {
+          _contentController.text = extractedText;
+        }
+      });
     } catch (e) {
-      // Fallback manual entry
+      if (mounted) {
+        setState(() => _isExtracting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Could not read selected file: $e")),
+        );
+      }
     }
   }
 
   Future<void> _processAndUpload() async {
-    if (_titleController.text.isEmpty || _contentController.text.isEmpty || _course == null) {
+    final courses = ref.read(coursesProvider);
+    final activeCourse = _course ?? (courses.isNotEmpty ? courses.first : null);
+
+    if (activeCourse == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Please select a course, enter document title, and add material text.")),
+        const SnackBar(content: Text("Create a course folder first before uploading files.")),
       );
       return;
     }
 
+    final title = _titleController.text.trim();
+    if (title.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Select a file or enter a file name.")),
+      );
+      return;
+    }
+
+    final manualText = _contentController.text.trim();
+    final textPayload = manualText.isNotEmpty
+        ? manualText
+        : "Uploaded file: $title";
+
+    final pageCount = _detectedPageCount ?? _inferPageCountFromText(textPayload);
+
     setState(() {
       _isProcessing = true;
-      _processingStep = "1. Parsing PDF pages & metadata...";
+      _processingStep = "Uploading whole document to Cloudflare R2 & indexing for AI Tutor...";
     });
-
-    await Future.delayed(const Duration(milliseconds: 500));
-    setState(() {
-      _processingStep = "2. Chunking document text into token sections...";
-    });
-
-    await Future.delayed(const Duration(milliseconds: 500));
-    setState(() {
-      _processingStep = "3. Generating Vector Embeddings via Gemini API...";
-    });
-
-    final parsedPages = int.tryParse(_pageCountController.text.trim()) ?? 3;
 
     await ref.read(documentsProvider.notifier).uploadDocument(
-      courseId: _course!.id,
-      title: _titleController.text.trim(),
-      fullText: _contentController.text.trim(),
-      pageCountOverride: parsedPages,
+          courseId: activeCourse.id,
+          title: title,
+          fullText: textPayload,
+          pageCountOverride: pageCount,
+          rawFileBytes: _pickedFileBytes,
+          fileName: _pickedFileName,
+        );
+
+    if (!mounted) return;
+    setState(() => _isProcessing = false);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text("Uploaded $title to ${activeCourse.code}")),
     );
-
-    setState(() {
-      _isProcessing = false;
-    });
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Successfully ingested ${_titleController.text} ($parsedPages Pages) into ${_course!.title}!"),
-          backgroundColor: AppTheme.accentEmerald,
-        ),
-      );
-      Navigator.pop(context);
-    }
+    Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo;
     final courses = ref.watch(coursesProvider);
     final currentCourseId = (_course != null && courses.any((c) => c.id == _course!.id))
         ? _course!.id
         : (courses.isNotEmpty ? courses.first.id : null);
 
+    final pickedExt = _pickedFileName != null
+        ? CourseFileTypeResolver.extractExtension(_pickedFileName!)
+        : null;
+    final pickedCategory = pickedExt != null
+        ? CourseFileTypeResolver.categoryForExtension(pickedExt)
+        : null;
+
+    String subtitle = "PDF, Word/Slides, images, Markdown, text notes, or any file";
+    if (_isExtracting) {
+      subtitle = "Reading full document...";
+    } else if (_pickedFileBytes != null && pickedCategory != null) {
+      final sizeKb = (_pickedFileBytes!.length / 1024).toStringAsFixed(1);
+      final pagesInfo = _detectedPageCount != null && pickedCategory == CourseFileCategory.pdf
+          ? " · $_detectedPageCount ${_detectedPageCount == 1 ? 'page' : 'pages'}"
+          : "";
+      subtitle = "${pickedCategory.singularLabel} · $sizeKb KB$pagesInfo · Whole file ready";
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Ingest Study Material"),
+        title: const Text("Upload Course File"),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text("Course Knowledge Base", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              initialValue: currentCourseId,
-              decoration: const InputDecoration(
-                hintText: "Select Course",
-              ),
-              items: courses.map((c) => DropdownMenuItem<String>(value: c.id, child: Text("${c.code} - ${c.title}"))).toList(),
-              onChanged: (val) {
-                if (val != null) {
-                  setState(() => _course = courses.firstWhere((c) => c.id == val));
-                }
-              },
-            ),
-
-            const SizedBox(height: 20),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text("Document Title", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                ElevatedButton.icon(
-                  onPressed: _pickFile,
-                  icon: const Icon(Icons.folder_open, size: 16),
-                  label: const Text("Browse Device", style: TextStyle(fontSize: 12)),
+                Text(
+                  "Destination Course Folder",
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                  ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _titleController,
-                    decoration: const InputDecoration(
-                      hintText: "e.g. Computer Architecture Lecture 06.pdf",
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: currentCourseId,
+                  decoration: const InputDecoration(hintText: "Select course folder"),
+                  items: courses
+                      .map((c) => DropdownMenuItem<String>(
+                            value: c.id,
+                            child: Text("${c.code} — ${c.title}"),
+                          ))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) {
+                      setState(() => _course = courses.firstWhere((c) => c.id == val));
+                    }
+                  },
+                ),
+
+                const SizedBox(height: 20),
+
+                // Whole-file Picker Card
+                Material(
+                  color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    onTap: (_isProcessing || _isExtracting) ? null : _pickFile,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _pickedFileBytes != null
+                              ? accent.withValues(alpha: 0.45)
+                              : (isDark
+                                  ? Colors.white.withValues(alpha: 0.10)
+                                  : Colors.black.withValues(alpha: 0.10)),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: _isExtracting
+                                ? Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: accent,
+                                    ),
+                                  )
+                                : Icon(
+                                    pickedCategory != null
+                                        ? CourseFileTypeResolver.iconForCategory(pickedCategory)
+                                        : Icons.upload_file_outlined,
+                                    color: accent,
+                                    size: 22,
+                                  ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _pickedFileName ?? "Choose whole file from device",
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark
+                                        ? AppTheme.darkTextPrimary
+                                        : AppTheme.lightTextPrimary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  subtitle,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: isDark
+                                        ? AppTheme.darkTextSecondary
+                                        : AppTheme.lightTextSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          OutlinedButton(
+                            onPressed: (_isProcessing || _isExtracting) ? null : _pickFile,
+                            child: Text(_pickedFileBytes != null ? "Replace" : "Browse"),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 1,
-                  child: TextField(
-                    controller: _pageCountController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: "Pages",
-                      hintText: "3",
-                    ),
+
+                const SizedBox(height: 20),
+
+                TextField(
+                  controller: _titleController,
+                  decoration: const InputDecoration(
+                    labelText: "File Name",
+                    hintText: "e.g. Lecture_06.pdf, Diagram.png, Notes.md",
                   ),
                 ),
-              ],
-            ),
 
-            const SizedBox(height: 20),
+                const SizedBox(height: 20),
 
-            const Text("Material Content Text (Paste or Auto-Extracted)", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _contentController,
-              maxLines: 10,
-              onChanged: _updateDetectedPageCount,
-              decoration: const InputDecoration(
-                hintText: "[Page 1]\nLecture content...\n\n[Page 2]\nFurther content...\n\n[Page 3]\nSolutions...",
-              ),
-            ),
+                Text(
+                  "Extracted Text / Optional Study Notes",
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  "Automatically extracted for PDFs and text notes; optional for images or other files.",
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _contentController,
+                  maxLines: 8,
+                  decoration: const InputDecoration(
+                    hintText: "Optional study notes or extracted document text...",
+                  ),
+                ),
 
-            const SizedBox(height: 24),
+                const SizedBox(height: 24),
 
-            if (_isProcessing)
-              Column(
-                children: [
-                  const LinearProgressIndicator(color: AppTheme.primaryIndigo),
-                  const SizedBox(height: 12),
-                  Text(_processingStep, style: const TextStyle(color: AppTheme.accentCyan, fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 12),
+                if (_isProcessing) ...[
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 8),
+                  Text(
+                    _processingStep,
+                    style: TextStyle(
+                      color: accent,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                 ],
-              ),
 
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton.icon(
-                onPressed: _isProcessing ? null : _processAndUpload,
-                icon: const Icon(Icons.memory),
-                label: const Text("Start RAG Vector Ingestion", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryIndigo,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: (_isProcessing || _isExtracting) ? null : _processAndUpload,
+                    icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                    label: const Text("Upload & Save to Folder"),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

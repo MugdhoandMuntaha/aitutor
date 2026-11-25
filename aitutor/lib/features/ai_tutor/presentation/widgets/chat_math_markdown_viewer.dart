@@ -46,6 +46,15 @@ class ChatMathMarkdownViewer extends StatelessWidget {
       // Clean $1 artifacts if any exist
       texCode = texCode.replaceAll(r'$1', '');
 
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final isLightText = textColor.computeLuminance() > 0.5;
+      final mathBgColor = isLightText
+          ? Colors.black.withValues(alpha: 0.22)
+          : (isDark ? Colors.white.withValues(alpha: 0.06) : const Color(0xFFF4F4F5));
+      final mathBorderColor = isLightText
+          ? Colors.white.withValues(alpha: 0.22)
+          : (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.08));
+
       children.add(
         Container(
           width: double.infinity,
@@ -53,11 +62,11 @@ class ChatMathMarkdownViewer extends StatelessWidget {
           margin: const EdgeInsets.symmetric(vertical: 10),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.35),
+            color: mathBgColor,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: Colors.white.withValues(alpha: 0.3),
-              width: 1.2,
+              color: mathBorderColor,
+              width: 1.0,
             ),
           ),
           child: SingleChildScrollView(
@@ -65,15 +74,15 @@ class ChatMathMarkdownViewer extends StatelessWidget {
             physics: const BouncingScrollPhysics(),
             child: Math.tex(
               texCode,
-              textStyle: const TextStyle(
-                color: Colors.white,
+              textStyle: TextStyle(
+                color: textColor,
                 fontSize: 16,
               ),
               onErrorFallback: (err) {
                 return Text(
                   texCode,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: textColor,
                     fontFamily: 'monospace',
                     fontSize: 13,
                   ),
@@ -102,30 +111,34 @@ class ChatMathMarkdownViewer extends StatelessWidget {
 
   Widget _buildMarkdownSegment(BuildContext context, String text, Color textColor) {
     final cleanedText = _cleanInlineMath(text);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isLightText = textColor.computeLuminance() > 0.5;
     return MarkdownBody(
       data: cleanedText,
       selectable: true,
       styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-        p: TextStyle(color: textColor, fontSize: 14, height: 1.55),
-        h1: TextStyle(color: textColor, fontSize: 18, fontWeight: FontWeight.bold),
-        h2: TextStyle(color: textColor, fontSize: 16, fontWeight: FontWeight.bold),
-        h3: TextStyle(color: textColor, fontSize: 15, fontWeight: FontWeight.bold),
+        p: TextStyle(color: textColor, fontSize: 14.5, height: 1.55),
+        h1: TextStyle(color: textColor, fontSize: 18, fontWeight: FontWeight.w600, height: 1.3),
+        h2: TextStyle(color: textColor, fontSize: 16, fontWeight: FontWeight.w600, height: 1.35),
+        h3: TextStyle(color: textColor, fontSize: 15, fontWeight: FontWeight.w600, height: 1.4),
         listBullet: TextStyle(color: textColor),
-        strong: TextStyle(color: textColor, fontWeight: FontWeight.bold),
-        tableHead: TextStyle(fontWeight: FontWeight.bold, color: textColor, fontSize: 13),
+        strong: TextStyle(color: textColor, fontWeight: FontWeight.w600),
+        tableHead: TextStyle(fontWeight: FontWeight.w600, color: textColor, fontSize: 13),
         tableBody: TextStyle(color: textColor, fontSize: 13),
         tableBorder: TableBorder.all(
-          color: Theme.of(context).dividerColor,
+          color: isLightText
+              ? Colors.white.withValues(alpha: 0.25)
+              : (isDark ? Colors.white.withValues(alpha: 0.12) : Colors.black.withValues(alpha: 0.12)),
           width: 1,
         ),
         tableCellsPadding: const EdgeInsets.all(8),
         code: TextStyle(
-          backgroundColor: Theme.of(context).brightness == Brightness.dark
-              ? Colors.white.withValues(alpha: 0.1)
-              : Colors.black.withValues(alpha: 0.06),
+          backgroundColor: isLightText
+              ? Colors.black.withValues(alpha: 0.20)
+              : (isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.06)),
           color: textColor,
           fontFamily: 'monospace',
-          fontSize: 12.5,
+          fontSize: 13,
         ),
       ),
     );

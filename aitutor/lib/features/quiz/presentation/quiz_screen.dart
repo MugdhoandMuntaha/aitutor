@@ -36,27 +36,49 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 115),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Quiz Setup Banner (Glassmorphic)
-          GlassContainer(
-            borderRadius: 20,
-            blur: 16,
-            opacity: 0.20,
-            gradient: const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFD97706)]),
+          // Quiz Setup Banner
+          Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).brightness == Brightness.dark ? AppTheme.darkCard : AppTheme.lightSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.08),
+              ),
+            ),
             padding: const EdgeInsets.all(16),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text("Generate AI Quiz", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                      SizedBox(height: 4),
-                      Text("Generated directly from lecture notes", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      Text(
+                        "Quiz Assessment",
+                        style: TextStyle(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? AppTheme.darkTextPrimary
+                              : AppTheme.lightTextPrimary,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        "Generated from lecture notes",
+                        style: TextStyle(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -64,13 +86,25 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.add_comment_outlined, color: Colors.white),
+                      icon: Icon(
+                        Icons.add_comment_outlined,
+                        size: 20,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? AppTheme.darkTextSecondary
+                            : AppTheme.lightTextSecondary,
+                      ),
                       tooltip: "Add Custom Question",
                       onPressed: () => _showAddQuestionDialog(),
                     ),
                     if (questions.isNotEmpty)
                       IconButton(
-                        icon: const Icon(Icons.restart_alt, color: Colors.white),
+                        icon: Icon(
+                          Icons.restart_alt,
+                          size: 20,
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
                         tooltip: "Reset Quiz Session",
                         onPressed: () {
                           ref.read(quizProvider.notifier).resetQuiz();

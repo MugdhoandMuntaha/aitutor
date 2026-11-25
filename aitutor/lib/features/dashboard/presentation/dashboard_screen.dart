@@ -1,10 +1,9 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/app_providers.dart';
-import '../../../shared/models/user_profile_model.dart';
 import '../../../shared/widgets/glass_container.dart';
+import '../../../shared/widgets/profile_avatar.dart';
 
 class DashboardScreen extends ConsumerWidget {
   final Function(int) onNavigateTab;
@@ -23,151 +22,91 @@ class DashboardScreen extends ConsumerWidget {
         : (courses.map((c) => c.masteryScore).reduce((a, b) => a + b) / courses.length).round();
 
     return Scaffold(
+      backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [
-          // Dynamic Glassmorphic App Bar / Header (iOS 26 Style)
-          SliverAppBar(
-            expandedHeight: 200,
-            floating: false,
-            pinned: true,
-            backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
-            flexibleSpace: FlexibleSpaceBar(
-              background: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: isDark
-                        ? [const Color(0xFF312E81), const Color(0xFF1E1B4B), const Color(0xFF0F172A)]
-                        : [const Color(0xFF4F46E5), const Color(0xFF6366F1), const Color(0xFF06B6D4)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                ),
-                child: Stack(
+          // Calm, Quiet Academic Header
+          SliverToBoxAdapter(
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Dynamic iOS Glass ambient glow blobs
-                    Positioned(
-                      top: -30,
-                      right: -30,
-                      child: Container(
-                        width: 140,
-                        height: 140,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: AppTheme.accentCyan.withValues(alpha: 0.35),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.accentCyan.withValues(alpha: 0.4),
-                              blurRadius: 50,
-                            ),
-                          ],
+                    // Student Info Row
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        InkWell(
+                          onTap: () => onNavigateTab(4),
+                          borderRadius: BorderRadius.circular(20),
+                          child: ProfileAvatar(profile: profile, radius: 20),
                         ),
-                      ),
-                    ),
-                    Positioned(
-                      bottom: 10,
-                      left: -20,
-                      child: Container(
-                        width: 120,
-                        height: 120,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: AppTheme.accentPurple.withValues(alpha: 0.3),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.accentPurple.withValues(alpha: 0.35),
-                              blurRadius: 40,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // Header Content Container
-                    SafeArea(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            // Fully Responsive Header Row (Student Info + Streak)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                // Avatar (Taps to Profile)
-                                InkWell(
-                                  onTap: () => onNavigateTab(4),
-                                  borderRadius: BorderRadius.circular(24),
-                                  child: _buildDashboardAvatar(profile),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                profile.fullName.isNotEmpty ? profile.fullName : "Student",
+                                style: TextStyle(
+                                  color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600,
                                 ),
-                                const SizedBox(width: 10),
-
-                                // Student Name & Major (Wrapped in Expanded to prevent pushing streak button off screen!)
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text(
-                                        "Welcome back 👋",
-                                        style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      Text(
-                                        profile.fullName,
-                                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                      ),
-                                      Text(
-                                        profile.major,
-                                        style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-
-
-                              ],
-                            ),
-
-                            const SizedBox(height: 14),
-
-                            // Responsive Stat Pills Row (Horizontally Scrollable so no overflow on small phones)
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              physics: const BouncingScrollPhysics(),
-                              child: Row(
-                                children: [
-                                  _buildStatPill(
-                                    Icons.analytics,
-                                    "Mastery",
-                                    "$avgMastery%",
-                                    onTap: () => onNavigateTab(1),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _buildStatPill(
-                                    Icons.timer,
-                                    "Today",
-                                    "${profile.todayStudyMinutes} mins",
-                                    onTap: () => _showLogStudyTimeDialog(context, ref),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _buildStatPill(
-                                    Icons.folder_open,
-                                    "Courses",
-                                    "${courses.length}",
-                                    onTap: () => onNavigateTab(1),
-                                  ),
-                                ],
+                                overflow: TextOverflow.ellipsis,
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 2),
+                              Text(
+                                profile.major.isNotEmpty ? profile.major : "Academic Workspace",
+                                style: TextStyle(
+                                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Three Balanced Stat Cards (4px scale, tabular figures)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildStatCard(
+                            context,
+                            label: "Mastery",
+                            value: "$avgMastery%",
+                            onTap: () => onNavigateTab(1),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildStatCard(
+                            context,
+                            label: "Study Time",
+                            value: "${profile.todayStudyMinutes}m",
+                            onTap: () => _showLogStudyTimeDialog(context, ref),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildStatCard(
+                            context,
+                            label: "Courses",
+                            value: "${courses.length}",
+                            onTap: () => onNavigateTab(1),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -175,17 +114,21 @@ class DashboardScreen extends ConsumerWidget {
             ),
           ),
 
-          // Main Body Content (iOS 26 Glassmorphic Cards)
+          // Main Body Content
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 115),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Section Header: Quick Actions
-                  const Text(
+                  Text(
                     "Quick Actions",
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: -0.3),
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                    ),
                   ),
                   const SizedBox(height: 12),
 
@@ -437,21 +380,55 @@ class DashboardScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildStatPill(IconData icon, String label, String value, {VoidCallback? onTap}) {
-    return GlassContainer(
-      borderRadius: 14,
-      blur: 10,
-      opacity: 0.20,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      onTap: onTap,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: Colors.white70, size: 14),
-          const SizedBox(width: 4),
-          Text("$label: ", style: const TextStyle(color: Colors.white70, fontSize: 11)),
-          Text(value, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
-        ],
+  Widget _buildStatCard(
+    BuildContext context, {
+    required String label,
+    required String value,
+    VoidCallback? onTap,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Material(
+      color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.black.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                value,
+                style: TextStyle(
+                  color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -464,49 +441,63 @@ class DashboardScreen extends ConsumerWidget {
     required Color color,
     required VoidCallback onTap,
   }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(20),
+      color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+      borderRadius: BorderRadius.circular(12),
       elevation: 0,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        splashColor: Colors.white.withValues(alpha: 0.2),
-        highlightColor: Colors.white.withValues(alpha: 0.1),
-        child: Padding(
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : Colors.black.withValues(alpha: 0.08),
+            ),
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                width: 32,
+                height: 32,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.3),
-                  shape: BoxShape.circle,
+                  color: (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo).withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, color: Colors.white, size: 20),
+                child: Icon(
+                  icon,
+                  color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
+                  size: 18,
+                ),
               ),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      letterSpacing: -0.2,
+                    style: TextStyle(
+                      color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+                      fontWeight: FontWeight.w500,
+                      fontSize: 13,
+                      letterSpacing: -0.1,
                     ),
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
                     subtitle,
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.95),
+                      color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
                       fontSize: 11,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w400,
                     ),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -520,111 +511,75 @@ class DashboardScreen extends ConsumerWidget {
   }
 
   Widget _buildGlassCourseCard(BuildContext context, WidgetRef ref, dynamic course) {
-    final hexColor = int.parse(course.colorHex.replaceAll('#', '0xFF'));
-    final color = Color(hexColor);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Container(
       width: 200,
       margin: const EdgeInsets.only(right: 12),
-      child: GlassContainer(
-        borderRadius: 20,
-        blur: 16,
-        opacity: 0.15,
-        borderColor: color.withValues(alpha: 0.5),
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.25),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    course.code,
-                    style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11),
-                  ),
-                ),
-                Text(
-                  "${course.masteryScore}% Mastery",
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Theme.of(context).brightness == Brightness.dark ? Colors.white70 : Colors.black54,
-                  ),
-                ),
-              ],
-            ),
-            Text(
-              course.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-            ),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: course.masteryScore / 100.0,
-                backgroundColor: Colors.grey.withValues(alpha: 0.2),
-                color: color,
-                minHeight: 4,
-              ),
-            ),
-          ],
+      decoration: BoxDecoration(
+        color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : Colors.black.withValues(alpha: 0.08),
         ),
       ),
-    );
-  }
-
-  Widget _buildDashboardAvatar(UserProfileModel profile) {
-    if (profile.avatarPath != null && profile.avatarPath!.isNotEmpty) {
-      final path = profile.avatarPath!;
-      if (path.startsWith('http://') || path.startsWith('https://')) {
-        return CircleAvatar(
-          radius: 20,
-          backgroundImage: NetworkImage(path),
-        );
-      } else {
-        final file = File(path);
-        if (file.existsSync()) {
-          return CircleAvatar(
-            radius: 20,
-            backgroundImage: FileImage(file),
-          );
-        }
-      }
-    }
-
-    IconData presetIcon = Icons.school;
-    switch (profile.avatarPreset) {
-      case 'student_male':
-        presetIcon = Icons.face;
-        break;
-      case 'student_female':
-        presetIcon = Icons.face_3;
-        break;
-      case 'scholar':
-        presetIcon = Icons.school;
-        break;
-      case 'graduate':
-        presetIcon = Icons.military_tech;
-        break;
-      case 'code':
-        presetIcon = Icons.code;
-        break;
-      case 'book':
-        presetIcon = Icons.menu_book;
-        break;
-    }
-
-    return CircleAvatar(
-      radius: 20,
-      backgroundColor: Colors.white.withValues(alpha: 0.25),
-      child: Icon(presetIcon, color: Colors.white, size: 22),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo).withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  course.code,
+                  style: TextStyle(
+                    color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+              Text(
+                "${course.masteryScore}%",
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                ),
+              ),
+            ],
+          ),
+          Text(
+            course.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontWeight: FontWeight.w500,
+              fontSize: 13,
+              color: isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary,
+            ),
+          ),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: LinearProgressIndicator(
+              value: course.masteryScore / 100.0,
+              backgroundColor: isDark ? Colors.white.withValues(alpha: 0.08) : Colors.black.withValues(alpha: 0.06),
+              color: isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo,
+              minHeight: 3,
+            ),
+          ),
+        ],
+      ),
     );
   }
 

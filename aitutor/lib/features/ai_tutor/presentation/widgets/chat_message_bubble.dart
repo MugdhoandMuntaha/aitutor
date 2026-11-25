@@ -1,279 +1,312 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../shared/models/chat_message_model.dart';
-import '../../../../shared/widgets/glass_container.dart';
+import '../../../../shared/models/user_profile_model.dart';
+import '../../../../shared/widgets/profile_avatar.dart';
 import 'chat_math_markdown_viewer.dart';
 import 'citation_dialog.dart';
 
-/// Single message bubble supporting user & AI tutor layouts, citations,
-/// LaTeX equations, and quick actions.
-/// Follows Single Responsibility Principle (SRP).
-class ChatMessageBubble extends StatelessWidget {
+/// Single message bubble supporting user & AI tutor layouts, grounded citations,
+/// LaTeX equations, readable prose measure, and accessible action controls.
+class ChatMessageBubble extends StatefulWidget {
   final ChatMessage message;
+  final UserProfileModel userProfile;
   final VoidCallback onSaveToMemory;
   final VoidCallback? onSpeak;
 
   const ChatMessageBubble({
     super.key,
     required this.message,
+    required this.userProfile,
     required this.onSaveToMemory,
     this.onSpeak,
   });
 
   @override
+  State<ChatMessageBubble> createState() => _ChatMessageBubbleState();
+}
+
+class _ChatMessageBubbleState extends State<ChatMessageBubble> {
+  bool _copied = false;
+  Timer? _copiedTimer;
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handleCopy(BuildContext context) {
+    Clipboard.setData(ClipboardData(text: widget.message.text));
+    _copiedTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text("Copied to clipboard"),
+        duration: Duration(seconds: 1),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final isUser = message.isUser;
+    final isUser = widget.message.isUser;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo;
+    final secondaryText =
+        isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary;
+    final mutedText =
+        isDark ? AppTheme.darkTextTertiary : AppTheme.lightTextTertiary;
+
+    // #4F46E5 with white text yields >6.5:1 WCAG AA contrast in both themes.
+    final bubbleColor = isUser
+        ? AppTheme.primaryIndigo
+        : (isDark ? AppTheme.darkCard : AppTheme.lightSurface);
 
     final textColor = isUser
         ? Colors.white
-        : (isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A));
+        : (isDark ? AppTheme.darkTextPrimary : AppTheme.lightTextPrimary);
 
     final screenWidth = MediaQuery.of(context).size.width;
-    final maxBubbleWidth = screenWidth > 800 ? screenWidth * 0.70 : screenWidth * 0.88;
+    final maxBubbleWidth =
+        screenWidth > 800 ? 640.0 : (screenWidth * 0.84).clamp(240.0, 640.0);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Row(
-        mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+        mainAxisAlignment:
+            isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // AI Avatar
           if (!isUser) ...[
-            Container(
-              margin: const EdgeInsets.only(top: 4, right: 10),
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  colors: [AppTheme.primaryIndigo, AppTheme.accentPurple],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+            Semantics(
+              excludeSemantics: true,
+              child: Container(
+                margin: const EdgeInsets.only(top: 2, right: 10),
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accent.withValues(alpha: 0.12),
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppTheme.primaryIndigo.withValues(alpha: 0.3),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
+                child: Center(
+                  child: Icon(
+                    Icons.school_rounded,
+                    color: accent,
+                    size: 16,
                   ),
-                ],
-              ),
-              child: const Center(
-                child: Icon(Icons.auto_awesome, color: Colors.white, size: 17),
+                ),
               ),
             ),
           ],
 
-          // Bubble Container
           Flexible(
-            child: Container(
+            child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-              child: GlassContainer(
-                borderRadius: 20,
-                blur: 16,
-                opacity: isUser ? 0.95 : (isDark ? 0.28 : 0.65),
-                borderColor: isUser
-                    ? AppTheme.primaryIndigo.withValues(alpha: 0.5)
-                    : (isDark
-                        ? AppTheme.darkCardBorder
-                        : AppTheme.lightCardBorder.withValues(alpha: 0.8)),
-                gradient: isUser
-                    ? const LinearGradient(
-                        colors: [Color(0xFF6366F1), Color(0xFF4F46E5)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      )
-                    : null,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: bubbleColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: isUser
+                      ? null
+                      : Border.all(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.08),
+                          width: 1.0,
+                        ),
+                ),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Header label
+                    // Role & timestamp metadata
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          isUser ? "You" : "AI Academic Tutor",
+                          isUser ? "You" : "Academic Tutor",
                           style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.3,
-                            color: isUser
-                                ? Colors.white70
-                                : (isDark ? AppTheme.accentCyan : AppTheme.primaryIndigo),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: isUser ? Colors.white.withValues(alpha: 0.85) : accent,
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          _formatTime(message.timestamp),
+                          _formatTime(widget.message.timestamp),
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 11,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                             color: isUser
-                                ? Colors.white54
-                                : (isDark ? Colors.white38 : AppTheme.lightTextTertiary),
+                                ? Colors.white.withValues(alpha: 0.72)
+                                : mutedText,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
 
-                    // Message Content (Formatted Markdown + LaTeX)
+                    // Message body
                     ChatMathMarkdownViewer(
-                      rawText: message.text,
+                      rawText: widget.message.text,
                       textColor: textColor,
                     ),
 
                     // Grounded Sources / Citations
-                    if (!isUser && message.citations.isNotEmpty) ...[
+                    if (!isUser && widget.message.citations.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Container(
+                        width: double.infinity,
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: isDark
-                              ? Colors.black.withValues(alpha: 0.25)
-                              : Colors.white.withValues(alpha: 0.6),
-                          borderRadius: BorderRadius.circular(12),
+                              ? Colors.white.withValues(alpha: 0.04)
+                              : AppTheme.lightInputFill,
+                          borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: AppTheme.accentEmerald.withValues(alpha: 0.3),
+                            color: isDark
+                                ? Colors.white.withValues(alpha: 0.08)
+                                : Colors.black.withValues(alpha: 0.08),
                           ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Row(
+                            Row(
                               children: [
-                                Icon(Icons.verified_rounded, size: 14, color: AppTheme.accentEmerald),
-                                SizedBox(width: 6),
-                                Text(
-                                  "Grounded in Verified Course Materials:",
-                                  style: TextStyle(
-                                    color: AppTheme.accentEmerald,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 11,
+                                Icon(
+                                  Icons.verified_outlined,
+                                  size: 14,
+                                  color: isDark
+                                      ? const Color(0xFF4CC38A)
+                                      : AppTheme.accentEmerald,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    "Sources from your course materials",
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? AppTheme.darkTextPrimary
+                                          : AppTheme.lightTextPrimary,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 8),
                             Wrap(
                               spacing: 8,
-                              runSpacing: 6,
-                              children: message.citations.map((c) => InkWell(
-                                onTap: () => CitationDialog.show(context, c),
-                                borderRadius: BorderRadius.circular(8),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.8),
+                              runSpacing: 8,
+                              children: widget.message.citations.map((c) {
+                                return Semantics(
+                                  button: true,
+                                  label:
+                                      "Open source ${c.documentTitle}, page ${c.pageNumber}",
+                                  child: Material(
+                                    color: isDark
+                                        ? AppTheme.darkCard
+                                        : AppTheme.lightSurface,
                                     borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: Theme.of(context).dividerColor),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(Icons.picture_as_pdf, color: Colors.redAccent, size: 13),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        "${c.documentTitle} (Pg ${c.pageNumber})",
-                                        style: TextStyle(
-                                          color: isDark ? AppTheme.accentCyan : AppTheme.primaryIndigo,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
+                                    child: InkWell(
+                                      onTap: () => CitationDialog.show(context, c),
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Container(
+                                        constraints:
+                                            const BoxConstraints(minHeight: 36),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(
+                                            color: isDark
+                                                ? Colors.white.withValues(alpha: 0.10)
+                                                : Colors.black.withValues(alpha: 0.10),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.description_outlined,
+                                              color: accent,
+                                              size: 14,
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Flexible(
+                                              child: Text(
+                                                "${c.documentTitle} · p.${c.pageNumber}",
+                                                style: TextStyle(
+                                                  color: isDark
+                                                      ? AppTheme.darkTextPrimary
+                                                      : AppTheme.lightTextPrimary,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                    ],
+                                    ),
                                   ),
-                                ),
-                              )).toList(),
+                                );
+                              }).toList(),
                             ),
                           ],
                         ),
                       ),
                     ],
 
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
 
-                    // Actions Bar: Copy, Save to Memory, Speak
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+                    // Message Actions Row (min 36px touch height, 8px spacing)
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 4,
                       children: [
-                        // Copy Button
-                        InkWell(
-                          onTap: () {
-                            Clipboard.setData(ClipboardData(text: message.text));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text("Message copied to clipboard! 📋"),
-                                duration: Duration(seconds: 1),
-                              ),
-                            );
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.copy_rounded,
-                                  size: 13,
-                                  color: isUser ? Colors.white70 : (isDark ? Colors.white60 : Colors.black54),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  "Copy",
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    color: isUser ? Colors.white70 : (isDark ? Colors.white60 : Colors.black54),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        _MessageActionButton(
+                          icon: _copied
+                              ? Icons.check_rounded
+                              : Icons.copy_outlined,
+                          label: _copied ? "Copied" : "Copy",
+                          semanticLabel: _copied
+                              ? "Message copied"
+                              : "Copy message text",
+                          foregroundColor: isUser
+                              ? Colors.white.withValues(alpha: 0.88)
+                              : secondaryText,
+                          onTap: () => _handleCopy(context),
                         ),
-                        const SizedBox(width: 8),
-
-                        // Save to Memory Button
-                        InkWell(
-                          onTap: onSaveToMemory,
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: isUser
-                                  ? Colors.white.withValues(alpha: 0.15)
-                                  : AppTheme.accentCyan.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: isUser
-                                    ? Colors.white30
-                                    : AppTheme.accentCyan.withValues(alpha: 0.35),
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.bookmark_add_rounded,
-                                  size: 13,
-                                  color: isUser ? Colors.white : AppTheme.accentCyan,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  "Save to Memory",
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: isUser ? Colors.white : AppTheme.accentCyan,
-                                  ),
-                                ),
-                              ],
-                            ),
+                        if (!isUser && widget.onSpeak != null)
+                          _MessageActionButton(
+                            icon: Icons.volume_up_outlined,
+                            label: "Listen",
+                            semanticLabel: "Read response aloud",
+                            foregroundColor: secondaryText,
+                            onTap: widget.onSpeak!,
                           ),
-                        ),
+                        if (!isUser)
+                          _MessageActionButton(
+                            icon: Icons.bookmark_add_outlined,
+                            label: "Save to Memory",
+                            semanticLabel: "Save response to tutor memory",
+                            foregroundColor: accent,
+                            onTap: widget.onSaveToMemory,
+                          ),
                       ],
                     ),
                   ],
@@ -282,19 +315,13 @@ class ChatMessageBubble extends StatelessWidget {
             ),
           ),
 
-          // User Avatar
           if (isUser) ...[
-            Container(
-              margin: const EdgeInsets.only(top: 4, left: 10),
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isDark ? AppTheme.darkCard : const Color(0xFFE2E8F0),
-                border: Border.all(color: AppTheme.primaryIndigo, width: 1.5),
-              ),
-              child: const Center(
-                child: Icon(Icons.person_rounded, color: AppTheme.primaryIndigo, size: 18),
+            const SizedBox(width: 10),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Semantics(
+                excludeSemantics: true,
+                child: ProfileAvatar(profile: widget.userProfile, radius: 16),
               ),
             ),
           ],
@@ -304,9 +331,57 @@ class ChatMessageBubble extends StatelessWidget {
   }
 
   String _formatTime(DateTime time) {
-    final hour = time.hour > 12 ? time.hour - 12 : (time.hour == 0 ? 12 : time.hour);
+    final hour =
+        time.hour > 12 ? time.hour - 12 : (time.hour == 0 ? 12 : time.hour);
     final minute = time.minute.toString().padLeft(2, '0');
     final ampm = time.hour >= 12 ? 'PM' : 'AM';
     return "$hour:$minute $ampm";
+  }
+}
+
+class _MessageActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String semanticLabel;
+  final Color foregroundColor;
+  final VoidCallback onTap;
+
+  const _MessageActionButton({
+    required this.icon,
+    required this.label,
+    required this.semanticLabel,
+    required this.foregroundColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: foregroundColor),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: foregroundColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
