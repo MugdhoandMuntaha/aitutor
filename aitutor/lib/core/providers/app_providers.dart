@@ -20,6 +20,7 @@ import '../../shared/models/ai_memory_model.dart';
 import '../../shared/models/quiz_model.dart';
 import '../../shared/models/user_profile_model.dart';
 import '../../shared/models/study_task_model.dart';
+import '../../shared/models/weak_spot_model.dart';
 import '../../features/courses/domain/course_file_type.dart';
 
 // Services
@@ -800,14 +801,50 @@ class ChatNotifier extends StateNotifier<List<ChatMessage>> {
 
   bool get isLoading => ref.read(isChatLoadingProvider);
 
-  Future<void> sendMessage(String question) async {
-    if (question.trim().isEmpty || ref.read(isChatLoadingProvider)) return;
+  Future<void> sendMessage(
+    String question, {
+    Uint8List? imageBytes,
+    String? imageName,
+    String? imageMimeType,
+  }) async {
+    final hasImage = imageBytes != null && imageBytes.isNotEmpty;
+    final trimmedQuestion = question.trim();
+    if ((trimmedQuestion.isEmpty && !hasImage) || ref.read(isChatLoadingProvider)) {
+      return;
+    }
+
+    final displayQuestion =
+        trimmedQuestion.isNotEmpty ? trimmedQuestion : "Analyze this image";
+    final msgId = const Uuid().v4();
+
+    String? resolvedImageUrl;
+    String? resolvedMime = imageMimeType;
+    if (hasImage) {
+      final safeName = (imageName != null && imageName.trim().isNotEmpty)
+          ? imageName.trim()
+          : 'chat_image.png';
+      resolvedMime ??= CourseFileTypeResolver.mimeTypeForName(safeName);
+      if (CloudflareR2Service.isConfigured) {
+        resolvedImageUrl = await CloudflareR2Service.uploadBytes(
+          remotePath: 'chat_images/$msgId/$safeName',
+          bytes: imageBytes,
+          contentType: resolvedMime,
+        );
+      }
+      if ((resolvedImageUrl == null || resolvedImageUrl.isEmpty) &&
+          imageBytes.lengthInBytes <= 1500000) {
+        resolvedImageUrl = 'data:$resolvedMime;base64,${base64Encode(imageBytes)}';
+      }
+    }
 
     final userMsg = ChatMessage(
-      id: const Uuid().v4(),
+      id: msgId,
       role: 'user',
-      text: question,
+      text: displayQuestion,
       timestamp: DateTime.now(),
+      imageUrl: resolvedImageUrl,
+      imageBytes: imageBytes,
+      imageMimeType: resolvedMime,
     );
 
     state = [...state, userMsg];
@@ -826,17 +863,20 @@ class ChatNotifier extends StateNotifier<List<ChatMessage>> {
       final memoriesPrompt = ref.read(aiMemoriesProvider.notifier).getMemoriesSystemPrompt();
 
       final relevantChunks = await ragEngine.retrieveRelevantChunks(
-        query: question,
+        query: displayQuestion,
         courseId: selectedCourse?.id,
         topK: 4,
+        requireRelevantMatch: tutorMode == 'beginner',
       );
 
       final ragResponse = await geminiService.generateRAGAnswer(
-        question: question,
+        question: displayQuestion,
         chunks: relevantChunks,
         tutorMode: tutorMode,
         chatHistory: state,
         userMemoriesPrompt: memoriesPrompt,
+        imageBytes: imageBytes,
+        imageMimeType: resolvedMime,
       );
 
       final assistantMsg = ChatMessage(
@@ -927,7 +967,7 @@ class ChatSessionsNotifier extends StateNotifier<List<ChatSessionModel>> {
   }
 
   ChatSessionModel? get activeSession {
-    if (activeSessionId == null) return null;
+    if (activeSessionId == null || state.isEmpty) return null;
     return state.firstWhere((s) => s.id == activeSessionId, orElse: () => state.first);
   }
 
@@ -960,6 +1000,7 @@ class ChatSessionsNotifier extends StateNotifier<List<ChatSessionModel>> {
     if (sessionIndex != -1) {
       activeSessionId = sessionId;
       ref.read(chatProvider.notifier).setMessages(state[sessionIndex].messages);
+      state = [...state];
       _saveSessions();
     }
   }
@@ -987,7 +1028,13 @@ class ChatSessionsNotifier extends StateNotifier<List<ChatSessionModel>> {
   }
 
   void renameSession(String id, String newTitle) {
-    state = state.map((s) => s.id == id ? s.copyWith(title: newTitle) : s).toList();
+    final trimmed = newTitle.trim();
+    if (trimmed.isEmpty) return;
+    state = state
+        .map((s) => s.id == id
+            ? s.copyWith(title: trimmed, updatedAt: DateTime.now())
+            : s)
+        .toList();
     _saveSessions();
   }
 
@@ -1009,38 +1056,89 @@ final chatSessionsProvider = StateNotifierProvider<ChatSessionsNotifier, List<Ch
   return ChatSessionsNotifier(ref);
 });
 
+final isQuizGeneratingProvider = StateProvider<bool>((ref) => false);
+
 // -------------------------------------------------------------
-// Quiz Notifier - Full CRUD
+// Quiz Notifier - Full CRUD + Course/Note-Scoped Generation
 // -------------------------------------------------------------
 class QuizNotifier extends StateNotifier<List<QuizQuestion>> {
   final Ref ref;
-  bool isGenerating = false;
 
   QuizNotifier(this.ref) : super([]);
 
-  Future<void> generateQuizForTopic(String topic) async {
-    isGenerating = true;
+  bool get isGenerating => ref.read(isQuizGeneratingProvider);
+
+  Future<void> generateQuizForTopic(String topic) {
+    return generateQuiz(customTopic: topic);
+  }
+
+  /// Generates quiz questions scoped to a specific [courseId] and/or subset of
+  /// [documentIds] (notes/PDFs), optionally focused on [customTopic].
+  Future<void> generateQuiz({
+    String? courseId,
+    List<String>? documentIds,
+    String? customTopic,
+    int questionCount = 5,
+  }) async {
+    if (ref.read(isQuizGeneratingProvider)) return;
+    ref.read(isQuizGeneratingProvider.notifier).state = true;
     try {
       final gemini = ref.read(geminiServiceProvider);
-      final documents = ref.read(documentsProvider);
+      final allDocs = ref.read(documentsProvider);
+      final courses = ref.read(coursesProvider);
 
-      final contextText = documents
-          .map((d) => d.fullContent ?? '')
-          .where((t) => t.isNotEmpty)
-          .join('\n\n');
+      Iterable<DocumentModel> targetDocs = allDocs;
+      if (courseId != null && courseId.isNotEmpty) {
+        targetDocs = targetDocs.where((d) => d.courseId == courseId);
+      }
+      if (documentIds != null && documentIds.isNotEmpty) {
+        final selectedIds = documentIds.toSet();
+        targetDocs = targetDocs.where((d) => selectedIds.contains(d.id));
+      }
+      final pickedDocs = targetDocs.toList();
+
+      final noteSections = <String>[];
+      for (final doc in pickedDocs) {
+        String? content = doc.fullContent;
+        if ((content == null || content.trim().isEmpty) &&
+            CloudflareR2Service.isConfigured) {
+          content = await CloudflareR2Service.fetchTextContent(
+            'documents/${doc.id}.txt',
+          );
+        }
+        if (content != null && content.trim().isNotEmpty) {
+          noteSections.add('--- Note: ${doc.title} ---\n${content.trim()}');
+        }
+      }
+
+      String resolvedTopic = (customTopic ?? '').trim();
+      if (resolvedTopic.isEmpty) {
+        if (pickedDocs.isNotEmpty && pickedDocs.length <= 2) {
+          resolvedTopic = pickedDocs.map((d) => d.title).join(', ');
+        } else if (courseId != null && courseId.isNotEmpty) {
+          final courseMatch = courses.where((c) => c.id == courseId);
+          resolvedTopic = courseMatch.isNotEmpty
+              ? '${courseMatch.first.code} — ${courseMatch.first.title}'
+              : 'Selected Course';
+        } else {
+          resolvedTopic = 'Course Materials';
+        }
+      }
 
       final rawQuestions = await gemini.generateQuiz(
-        topic: topic,
-        contextText: contextText,
-        count: 5,
+        topic: resolvedTopic,
+        contextText: noteSections.join('\n\n'),
+        count: questionCount,
       );
 
       final questions = rawQuestions.map((q) => QuizQuestion.fromJson(q)).toList();
-      state = questions;
+      if (questions.isNotEmpty) {
+        state = questions;
+      }
     } catch (e) {
-      // Keep existing
+      debugPrint('⚠️ Quiz generation error: $e');
     } finally {
-      isGenerating = false;
+      ref.read(isQuizGeneratingProvider.notifier).state = false;
     }
   }
 
@@ -1061,8 +1159,12 @@ final quizProvider = StateNotifierProvider<QuizNotifier, List<QuizQuestion>>((re
   return QuizNotifier(ref);
 });
 
+// Active main bottom-nav tab index & Study Tools sub-tab index for closed-loop navigation
+final activeMainTabProvider = StateProvider<int>((ref) => 0);
+final studyToolsTabProvider = StateProvider<int>((ref) => 0);
+
 // -------------------------------------------------------------
-// Study Tasks Notifier - Full CRUD
+// Study Tasks Notifier - Full CRUD + Weak-Spot Spaced Sync
 // -------------------------------------------------------------
 class StudyTasksNotifier extends StateNotifier<List<StudyTaskModel>> {
   StudyTasksNotifier() : super([]);
@@ -1082,6 +1184,52 @@ class StudyTasksNotifier extends StateNotifier<List<StudyTaskModel>> {
       isCompleted: false,
     );
     state = [...state, newTask];
+  }
+
+  /// Creates or updates a deterministic weak-spot review task without duplicating entries.
+  void upsertWeakSpotTask({
+    required String weakSpotId,
+    required String dayGroup,
+    required String courseTitle,
+    required String topic,
+    required int masteryPercent,
+  }) {
+    final deterministicId = 'weak::$weakSpotId';
+    final taskTitle = "Weak-Spot Drill ($masteryPercent%): $topic";
+    final existingIdx = state.indexWhere((t) => t.id == deterministicId);
+    if (existingIdx != -1) {
+      state = state
+          .map((t) => t.id == deterministicId
+              ? t.copyWith(
+                  dayGroup: dayGroup,
+                  courseTitle: courseTitle,
+                  topicSubtitle: taskTitle,
+                  isCompleted: false,
+                )
+              : t)
+          .toList();
+    } else {
+      state = [
+        StudyTaskModel(
+          id: deterministicId,
+          dayGroup: dayGroup,
+          courseTitle: courseTitle,
+          topicSubtitle: taskTitle,
+          timeSpan: "20 min drill",
+          isCompleted: false,
+        ),
+        ...state,
+      ];
+    }
+  }
+
+  /// Marks any scheduled weak-spot review task completed once mastery recovers.
+  void completeWeakSpotTask(String weakSpotId) {
+    final deterministicId = 'weak::$weakSpotId';
+    state = state
+        .map((t) =>
+            t.id == deterministicId ? t.copyWith(isCompleted: true) : t)
+        .toList();
   }
 
   void updateTask(StudyTaskModel updatedTask) {
@@ -1104,4 +1252,177 @@ class StudyTasksNotifier extends StateNotifier<List<StudyTaskModel>> {
 
 final studyTasksProvider = StateNotifierProvider<StudyTasksNotifier, List<StudyTaskModel>>((ref) {
   return StudyTasksNotifier();
+});
+
+// -------------------------------------------------------------
+// Weak-Spot Radar Notifier (Closed-Loop Mastery & Remediation)
+// -------------------------------------------------------------
+class WeakSpotsNotifier extends StateNotifier<List<WeakSpotModel>> {
+  final Ref ref;
+
+  WeakSpotsNotifier(this.ref) : super([]) {
+    _load();
+  }
+
+  static const String _prefsKey = 'weak_spot_radar_v1';
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsKey);
+      if (raw != null && raw.isNotEmpty) {
+        final List<dynamic> decoded = jsonDecode(raw);
+        state = decoded
+            .whereType<Map>()
+            .map((e) => WeakSpotModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      }
+    } catch (e) {
+      debugPrint('⚠️ WeakSpots load error: $e');
+    }
+  }
+
+  Future<void> _persist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefsKey,
+        jsonEncode(state.map((s) => s.toJson()).toList()),
+      );
+    } catch (e) {
+      debugPrint('⚠️ WeakSpots save error: $e');
+    }
+  }
+
+  /// Records graded quiz question results per topic, updates weak spots, and
+  /// syncs spaced-review tasks into [studyTasksProvider].
+  List<WeakSpotModel> recordQuizAttempt({
+    required String? courseId,
+    required String? courseCode,
+    required List<String> documentIds,
+    required List<String> documentTitles,
+    required List<({QuizQuestion question, bool isCorrect})> results,
+  }) {
+    if (results.isEmpty) return const [];
+
+    final grouped = <String, List<({QuizQuestion question, bool isCorrect})>>{};
+    for (final item in results) {
+      final rawTopic = item.question.topic.trim();
+      final effectiveTopic = rawTopic.isNotEmpty
+          ? rawTopic
+          : (documentTitles.isNotEmpty
+              ? documentTitles.first
+              : (courseCode ?? 'General Study'));
+      grouped.putIfAbsent(effectiveTopic, () => []).add(item);
+    }
+
+    final updatedList = [...state];
+    final touchedSpots = <WeakSpotModel>[];
+    final tasksNotifier = ref.read(studyTasksProvider.notifier);
+
+    grouped.forEach((topic, topicResults) {
+      final spotId = WeakSpotModel.buildId(courseId, topic);
+      final idx = updatedList.indexWhere((s) => s.id == spotId);
+      final addedAttempts = topicResults.length;
+      final addedCorrect = topicResults.where((r) => r.isCorrect).length;
+      final missedItem = topicResults.where((r) => !r.isCorrect).firstOrNull;
+
+      final WeakSpotModel nextSpot;
+      if (idx != -1) {
+        final prev = updatedList[idx];
+        final mergedDocIds = {...prev.documentIds, ...documentIds}.toList();
+        final mergedTitles = {...prev.documentTitles, ...documentTitles}.toList();
+        nextSpot = prev.copyWith(
+          courseCode: courseCode ?? prev.courseCode,
+          documentIds: mergedDocIds,
+          documentTitles: mergedTitles,
+          attempts: prev.attempts + addedAttempts,
+          correctCount: prev.correctCount + addedCorrect,
+          lastMissedQuestion: missedItem?.question.question ?? prev.lastMissedQuestion,
+          lastExplanation: missedItem?.question.explanation ?? prev.lastExplanation,
+          lastTestedAt: DateTime.now(),
+        );
+        updatedList[idx] = nextSpot;
+      } else {
+        nextSpot = WeakSpotModel(
+          id: spotId,
+          courseId: courseId,
+          courseCode: courseCode,
+          topic: topic,
+          documentIds: documentIds,
+          documentTitles: documentTitles,
+          attempts: addedAttempts,
+          correctCount: addedCorrect,
+          lastMissedQuestion: missedItem?.question.question,
+          lastExplanation: missedItem?.question.explanation,
+          lastTestedAt: DateTime.now(),
+        );
+        updatedList.insert(0, nextSpot);
+      }
+
+      touchedSpots.add(nextSpot);
+
+      if (nextSpot.needsReview) {
+        tasksNotifier.upsertWeakSpotTask(
+          weakSpotId: nextSpot.id,
+          dayGroup: nextSpot.masteryPercent < 50 ? 'Today' : 'Tomorrow',
+          courseTitle: nextSpot.courseCode ?? 'Study Review',
+          topic: nextSpot.topic,
+          masteryPercent: nextSpot.masteryPercent,
+        );
+      } else if (nextSpot.isMastered) {
+        tasksNotifier.completeWeakSpotTask(nextSpot.id);
+      }
+    });
+
+    state = updatedList;
+    _persist();
+    return touchedSpots;
+  }
+
+  /// Launches targeted Socratic remediation inside AI Tutor pre-seeded with the weak concept.
+  Future<void> drillWeakSpotInTutor(WeakSpotModel spot) async {
+    final courses = ref.read(coursesProvider);
+    if (spot.courseId != null) {
+      final match = courses.where((c) => c.id == spot.courseId).firstOrNull;
+      if (match != null) {
+        ref.read(selectedCourseProvider.notifier).state = match;
+      }
+    }
+    ref.read(tutorModeProvider.notifier).state = 'socratic';
+    ref.read(activeMainTabProvider.notifier).state = 2;
+
+    final missedContext = spot.lastMissedQuestion != null
+        ? ' Here is a question I missed: "${spot.lastMissedQuestion}".'
+        : '';
+    final sourceHint = spot.documentTitles.isNotEmpty
+        ? ' Focus on my notes: ${spot.documentTitles.join(', ')}.'
+        : '';
+
+    final prompt =
+        "Help me master my weak topic \"${spot.topic}\" (current mastery: ${spot.masteryPercent}%).$missedContext$sourceHint Walk me through the intuition step by step and test my understanding.";
+    await ref.read(chatProvider.notifier).sendMessage(prompt);
+  }
+
+  /// Generates a focused Recovery Micro-Quiz targeting a weak concept and navigates to Quizzes.
+  Future<void> launchRecoveryQuiz(WeakSpotModel spot) async {
+    ref.read(studyToolsTabProvider.notifier).state = 0;
+    ref.read(activeMainTabProvider.notifier).state = 3;
+    await ref.read(quizProvider.notifier).generateQuiz(
+          courseId: spot.courseId,
+          documentIds: spot.documentIds.isNotEmpty ? spot.documentIds : null,
+          customTopic: "Recovery Drill: ${spot.topic}",
+          questionCount: 5,
+        );
+  }
+
+  void removeSpot(String id) {
+    state = state.where((s) => s.id != id).toList();
+    _persist();
+  }
+}
+
+final weakSpotsProvider =
+    StateNotifierProvider<WeakSpotsNotifier, List<WeakSpotModel>>((ref) {
+  return WeakSpotsNotifier(ref);
 });

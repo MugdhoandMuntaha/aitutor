@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:google_generative_ai/google_generative_ai.dart';
 import '../config/env_config.dart';
@@ -27,12 +28,18 @@ class GeminiService {
     }
   }
 
-  /// Helper to send prompt to Groq API (`openai/gpt-oss-20b` or `qwen/qwen3.6-27b`)
-  Future<String?> _callGroqApi(String systemPrompt, String userPrompt, {List<ChatMessage> chatHistory = const []}) async {
+  /// Helper to send prompt (and optional base64 vision image) to Groq API.
+  Future<String?> _callGroqApi(
+    String systemPrompt,
+    String userPrompt, {
+    List<ChatMessage> chatHistory = const [],
+    Uint8List? imageBytes,
+    String? imageMimeType,
+  }) async {
     final groqKey = EnvConfig.groqApiKey;
     if (groqKey.isEmpty) return null;
 
-    final List<Map<String, String>> messagesList = [
+    final List<Map<String, dynamic>> messagesList = [
       {'role': 'system', 'content': systemPrompt},
     ];
 
@@ -46,16 +53,37 @@ class GeminiService {
       }
     }
 
-    messagesList.add({'role': 'user', 'content': userPrompt});
+    final hasImage = imageBytes != null && imageBytes.isNotEmpty;
+    if (hasImage) {
+      final mime = imageMimeType ?? 'image/png';
+      final b64 = base64Encode(imageBytes);
+      messagesList.add({
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': userPrompt},
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'data:$mime;base64,$b64'},
+          },
+        ],
+      });
+    } else {
+      messagesList.add({'role': 'user', 'content': userPrompt});
+    }
 
-    final modelsToTry = [
-      'openai/gpt-oss-20b',
-      'qwen/qwen3.6-27b',
-      'openai/gpt-oss-120b',
-      'groq/compound',
-      'llama-3.3-70b-versatile',
-      'llama-3.1-8b-instant',
-    ];
+    final modelsToTry = hasImage
+        ? const [
+            'meta-llama/llama-4-scout-17b-16e-instruct',
+            'meta-llama/llama-4-maverick-17b-128e-instruct',
+          ]
+        : const [
+            'openai/gpt-oss-20b',
+            'qwen/qwen3.6-27b',
+            'openai/gpt-oss-120b',
+            'groq/compound',
+            'llama-3.3-70b-versatile',
+            'llama-3.1-8b-instant',
+          ];
 
     for (final model in modelsToTry) {
       try {
@@ -149,6 +177,18 @@ class GeminiService {
     return cleaned.replaceAll(r'\n', '\n');
   }
 
+  /// Strict fallback message used in Beginner Mode when no relevant course material is found.
+  static const String beginnerNoSourceMessage =
+      "No information related to this topic has been found in your knowledgebase.";
+
+  static const Set<String> _embeddingStopWords = {
+    'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'was',
+    'one', 'our', 'has', 'had', 'how', 'what', 'when', 'where', 'who', 'why',
+    'will', 'with', 'this', 'that', 'from', 'they', 'have', 'been', 'more',
+    'into', 'than', 'them', 'then', 'some', 'about', 'does', 'explain',
+    'please',
+  };
+
   /// Generate a 768-dimensional embedding vector for text chunking
   Future<List<double>> generateEmbedding(String text) async {
     if (_embeddingModel != null) {
@@ -160,23 +200,43 @@ class GeminiService {
       }
     }
 
-    // Fallback deterministic pseudo-embedding generator
-    final bytes = utf8.encode(text);
+    // Deterministic hashed bag-of-words fallback embedding so unrelated topics stay orthogonal.
     final List<double> vector = List.filled(768, 0.0);
-    for (int i = 0; i < bytes.length && i < 768; i++) {
-      vector[i] = (bytes[i] % 100) / 100.0;
+    final tokens = text
+        .toLowerCase()
+        .split(RegExp(r'\W+'))
+        .where((w) => w.length > 2 && !_embeddingStopWords.contains(w));
+    for (final token in tokens) {
+      int hash = 2166136261;
+      for (final unit in token.codeUnits) {
+        hash ^= unit;
+        hash = (hash * 16777619) & 0x7fffffff;
+      }
+      vector[hash % 768] += 1.0;
     }
     return vector;
   }
 
-  /// RAG Answer Generation grounded in retrieved document chunks
+  /// RAG Answer Generation grounded in retrieved document chunks (plus optional student image)
   Future<RAGResponse> generateRAGAnswer({
     required String question,
     required List<RAGChunk> chunks,
     String tutorMode = 'direct', // 'direct', 'socratic', 'beginner', 'exam'
     List<ChatMessage> chatHistory = const [],
     String userMemoriesPrompt = "",
+    Uint8List? imageBytes,
+    String? imageMimeType,
   }) async {
+    final hasImage = imageBytes != null && imageBytes.isNotEmpty;
+
+    // Strict knowledgebase-only guard for Beginner Mode when no relevant source chunks were found.
+    if (tutorMode == 'beginner' && chunks.isEmpty && !hasImage) {
+      return RAGResponse(
+        answer: beginnerNoSourceMessage,
+        citations: const [],
+      );
+    }
+
     final contextBuffer = StringBuffer();
     for (int i = 0; i < chunks.length; i++) {
       final chunk = chunks[i];
@@ -190,7 +250,7 @@ class GeminiService {
     if (tutorMode == 'socratic') {
       modeInstruction = "SOCRATIC TUTOR MODE: Do NOT give the direct final answer immediately. Ask a guiding, thought-provoking follow-up question to test the student's understanding.";
     } else if (tutorMode == 'beginner') {
-      modeInstruction = "EXPLAIN LIKE I'M A BEGINNER MODE: Use simple analogies, plain English, and real-world examples.";
+      modeInstruction = "EXPLAIN LIKE I'M A BEGINNER MODE (STRICTLY GROUNDED): Use simple analogies, plain English, and step-by-step breakdowns based ONLY on the RETRIEVED ACADEMIC CONTEXT below. Do NOT invent or bring in outside information. If the retrieved context does not actually address the student's question, respond with the exact sentence: \"$beginnerNoSourceMessage\"";
     } else if (tutorMode == 'exam') {
       modeInstruction = "EXAM REVISION MODE: Provide concise, highly technical key points formatted clearly for exam scoring. Include bullet points, diagrams or tables where useful.";
     } else {
@@ -201,13 +261,17 @@ class GeminiService {
         ? "\n\n$userMemoriesPrompt\n"
         : "";
 
+    final groundingRule = tutorMode == 'beginner'
+        ? "2. STRICT GROUNDING: Answer ONLY from the RETRIEVED ACADEMIC CONTEXT. If it does not answer the student's topic, set \"answer\" to \"$beginnerNoSourceMessage\" and \"citations\" to []."
+        : "2. Ground your explanation primarily in the RETRIEVED ACADEMIC CONTEXT provided by the user. If the retrieved context is partial or incomplete, supplement with your full academic knowledge to give a complete answer.";
+
     final systemPrompt = """
 You are an expert AI Academic Tutor for university students.
 $modeInstruction$memoriesSection
 
 INSTRUCTIONS:
 1. Provide a clear, thorough academic response to the student's question.
-2. Ground your explanation primarily in the RETRIEVED ACADEMIC CONTEXT provided by the user. If the retrieved context is partial or incomplete, supplement with your full academic knowledge to give a complete answer.
+$groundingRule
 3. MATHEMATICAL EQUATIONS: Always format equations on separate lines using LaTeX double dollar syntax like: \$\$\\text{CPI} = \\frac{\\text{Total CPU Clock Cycles}}{\\text{Number of Instructions Executed}}\$\$. Use standard LaTeX \\frac{num}{den}, \\sum, \\times, _{subscript} and \\text{...} so equations render in LaTeX equation boxes.
 4. Citing sources: If context is available, cite in-line as [Doc: <Title>, Page: <Number>].
 5. Output MUST be raw JSON object with keys "answer" (markdown string) and "citations" (array of objects with documentTitle, pageNumber, snippet).
@@ -231,64 +295,99 @@ RETRIEVED ACADEMIC CONTEXT:
 ${contextBuffer.isEmpty ? "No uploaded course documents were retrieved for this specific query." : contextBuffer.toString()}
 """;
 
-    // 1. Try Groq API first
-    final groqResult = await _callGroqApi(systemPrompt, userPrompt, chatHistory: chatHistory);
-    if (groqResult != null) {
-      final cleanAnswer = _cleanAndExtractAnswer(groqResult);
-      List<Citation> citations = [];
-
+    // 1. Prefer Gemini Vision first when an image is attached, then Groq Vision;
+    // for text-only queries keep Groq primary with Gemini SDK fallback.
+    if (hasImage && _textModel != null) {
       try {
-        final cleanJson = groqResult.replaceAll('```json', '').replaceAll('```', '').trim();
-        final Map<String, dynamic> data = jsonDecode(cleanJson);
-        final List<dynamic> rawCitations = data['citations'] ?? [];
-        citations = rawCitations.map((c) => Citation(
-          documentTitle: c['documentTitle'] ?? c['document'] ?? 'Course Context',
-          pageNumber: c['pageNumber'] ?? c['page'] ?? 1,
-          snippet: c['snippet'] ?? '',
-        )).toList();
+        final mime = imageMimeType ?? 'image/png';
+        final response = await _textModel!.generateContent([
+          Content.multi([
+            TextPart("$systemPrompt\n$userPrompt\nAn image is attached by the student. Analyze its diagrams, text, equations, or problems carefully."),
+            DataPart(mime, imageBytes),
+          ]),
+        ]);
+        final text = response.text ?? '';
+        if (text.trim().isNotEmpty) {
+          return _parseRAGResponse(text, chunks);
+        }
       } catch (e) {
-        // Ignored
+        // Fallthrough to Groq vision
       }
-
-      return RAGResponse(
-        answer: cleanAnswer,
-        citations: citations.isNotEmpty ? citations : _createCitationsFromChunks(chunks),
-      );
     }
 
-    // 2. Try Gemini SDK if configured
-    if (_textModel != null) {
+    // 2. Try Groq API (multimodal vision when image attached, text otherwise)
+    final groqResult = await _callGroqApi(
+      systemPrompt,
+      hasImage
+          ? "$userPrompt\nAn image is attached by the student. Inspect it carefully and answer based on the image and course context."
+          : userPrompt,
+      chatHistory: chatHistory,
+      imageBytes: imageBytes,
+      imageMimeType: imageMimeType,
+    );
+    if (groqResult != null) {
+      return _parseRAGResponse(groqResult, chunks);
+    }
+
+    // 3. Try Gemini SDK if configured (text fallback)
+    if (!hasImage && _textModel != null) {
       try {
         final response = await _textModel!.generateContent([Content.text("$systemPrompt\n$userPrompt")]);
         final text = response.text ?? '';
-        final cleanAnswer = _cleanAndExtractAnswer(text);
-        List<Citation> citations = [];
-        try {
-          final cleanJson = text.replaceAll('```json', '').replaceAll('```', '').trim();
-          final Map<String, dynamic> data = jsonDecode(cleanJson);
-          final List<dynamic> rawCitations = data['citations'] ?? [];
-          citations = rawCitations.map((c) => Citation(
-            documentTitle: c['documentTitle'] ?? 'Course Context',
-            pageNumber: c['pageNumber'] ?? 1,
-            snippet: c['snippet'] ?? '',
-          )).toList();
-        } catch (e) {
-          // Ignored
-        }
-
-        return RAGResponse(
-          answer: cleanAnswer,
-          citations: citations.isNotEmpty ? citations : _createCitationsFromChunks(chunks),
-        );
+        return _parseRAGResponse(text, chunks);
       } catch (e) {
         // Fallthrough
       }
     }
 
-    // 3. Fallback Synthesizer for offline / missing keys
+    // 4. Fallback Synthesizer for offline / missing keys
+    if (hasImage && chunks.isEmpty) {
+      return RAGResponse(
+        answer:
+            "I received your image (${imageBytes.lengthInBytes ~/ 1024} KB), but no live Vision API key (`GEMINI_API_KEY` or `GROQ_API_KEY`) responded right now. Configure a valid key in `.env` or upload study notes so I can analyze it.",
+        citations: const [],
+      );
+    }
     return RAGResponse(
       answer: _generateOfflineAcademicAnswer(question, chunks, tutorMode),
       citations: _createCitationsFromChunks(chunks),
+    );
+  }
+
+  RAGResponse _parseRAGResponse(String rawResult, List<RAGChunk> chunks) {
+    final cleanAnswer = _cleanAndExtractAnswer(rawResult);
+    List<Citation> citations = [];
+
+    try {
+      final cleanJson =
+          rawResult.replaceAll('```json', '').replaceAll('```', '').trim();
+      final Map<String, dynamic> data = jsonDecode(cleanJson);
+      final List<dynamic> rawCitations = data['citations'] ?? [];
+      citations = rawCitations
+          .map(
+            (c) => Citation(
+              documentTitle:
+                  c['documentTitle'] ?? c['document'] ?? 'Course Context',
+              pageNumber: c['pageNumber'] ?? c['page'] ?? 1,
+              snippet: c['snippet'] ?? '',
+            ),
+          )
+          .toList();
+    } catch (e) {
+      // Ignored
+    }
+
+    final isNoSourceFallback = cleanAnswer
+        .toLowerCase()
+        .contains('no information related to this topic');
+
+    return RAGResponse(
+      answer: cleanAnswer,
+      citations: isNoSourceFallback
+          ? const []
+          : (citations.isNotEmpty
+              ? citations
+              : _createCitationsFromChunks(chunks)),
     );
   }
 
@@ -373,55 +472,92 @@ Here is a structured academic summary for **"$question"**:
 """;
   }
 
-  /// Generate AI Quiz Questions from course context
+  /// Generate AI Quiz Questions from course/note context
   Future<List<Map<String, dynamic>>> generateQuiz({
     required String topic,
     required String contextText,
     int count = 5,
   }) async {
-    final systemPrompt = "You are an AI Exam Creator. Return ONLY a valid JSON array of quiz objects.";
-    final userPrompt = """
-Generate an interactive multiple-choice quiz of $count questions on the topic "$topic".
-Material:
-$contextText
+    final boundedContext = contextText.length > 18000
+        ? '${contextText.substring(0, 18000)}\n...[truncated]'
+        : contextText;
 
-Return raw JSON array:
+    final systemPrompt =
+        "You are an AI Exam Creator. Return ONLY a valid JSON array of $count multiple-choice quiz objects grounded strictly in the provided course notes.";
+    final userPrompt = """
+Generate an interactive multiple-choice quiz of $count questions on "$topic" using the study material below.
+Study Material:
+${boundedContext.trim().isEmpty ? "No full note text was provided; generate rigorous university-level questions for \"$topic\"." : boundedContext}
+
+Return ONLY a raw JSON array (no markdown fences):
 [
   {
     "question": "Question text",
     "options": ["Option A", "Option B", "Option C", "Option D"],
     "correctIndex": 0,
-    "explanation": "Why this option is correct based on course material.",
+    "explanation": "Why this option is correct based on the note material.",
     "topic": "$topic"
   }
 ]
 """;
 
     final groqResult = await _callGroqApi(systemPrompt, userPrompt);
-    if (groqResult != null) {
+    final parsedGroq = _tryParseQuizJson(groqResult);
+    if (parsedGroq != null && parsedGroq.isNotEmpty) {
+      return parsedGroq;
+    }
+
+    if (_textModel != null) {
       try {
-        final cleanJson = groqResult.replaceAll('```json', '').replaceAll('```', '').trim();
-        final List<dynamic> list = jsonDecode(cleanJson);
-        return list.cast<Map<String, dynamic>>();
-      } catch (e) {
-        // Fallthrough
+        final response = await _textModel!.generateContent(
+          [Content.text("$systemPrompt\n$userPrompt")],
+        );
+        final parsedGemini = _tryParseQuizJson(response.text);
+        if (parsedGemini != null && parsedGemini.isNotEmpty) {
+          return parsedGemini;
+        }
+      } catch (_) {
+        // Fallthrough to offline sample
       }
     }
 
     return [
       {
-        "question": "What is the primary benefit of CPU cache memory?",
+        "question": "Which best describes a core concept covered in \"$topic\"?",
         "options": [
-          "Reduces memory access latency",
-          "Increases disk storage size",
-          "Eliminates GPU rendering",
-          "Slows down bus speed"
+          "Understanding the key definitions and trade-offs from your notes",
+          "Ignoring underlying system constraints",
+          "Avoiding structured problem decomposition",
+          "Skipping verification of edge cases"
         ],
         "correctIndex": 0,
-        "explanation": "Cache memory is a small, high-speed memory located near the CPU that minimizes access latency.",
+        "explanation":
+            "Configured AI quiz keys did not return live questions; add or verify GEMINI_API_KEY / GROQ_API_KEY in .env to generate questions directly from the note text.",
         "topic": topic
       }
     ];
+  }
+
+  List<Map<String, dynamic>>? _tryParseQuizJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      var clean = raw.replaceAll('```json', '').replaceAll('```', '').trim();
+      final start = clean.indexOf('[');
+      final end = clean.lastIndexOf(']');
+      if (start != -1 && end > start) {
+        clean = clean.substring(start, end + 1);
+      }
+      final dynamic decoded = jsonDecode(clean);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {
+      // Invalid JSON format
+    }
+    return null;
   }
 
   /// Generate Flashcards deck

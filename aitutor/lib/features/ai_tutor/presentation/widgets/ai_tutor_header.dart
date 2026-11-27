@@ -11,10 +11,13 @@ class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
   final CourseModel? selectedCourse;
   final int activeMemoryCount;
   final bool isVoiceEnabled;
+  final bool isSelectionMode;
   final VoidCallback onNewChat;
   final VoidCallback onOpenHistory;
   final VoidCallback onOpenMemory;
   final VoidCallback onToggleVoice;
+  final VoidCallback? onToggleSelectionMode;
+  final VoidCallback? onRenameChat;
 
   const AITutorHeader({
     super.key,
@@ -22,10 +25,13 @@ class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
     required this.selectedCourse,
     required this.activeMemoryCount,
     required this.isVoiceEnabled,
+    this.isSelectionMode = false,
     required this.onNewChat,
     required this.onOpenHistory,
     required this.onOpenMemory,
     required this.onToggleVoice,
+    this.onToggleSelectionMode,
+    this.onRenameChat,
   });
 
   @override
@@ -68,17 +74,57 @@ class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  activeSession != null ? activeSession!.title : "Academic Tutor",
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: isDark
-                        ? AppTheme.darkTextPrimary
-                        : AppTheme.lightTextPrimary,
+                if (activeSession != null && onRenameChat != null)
+                  Semantics(
+                    button: true,
+                    label: "Rename chat ${activeSession!.title}",
+                    child: Tooltip(
+                      message: "Rename chat",
+                      child: InkWell(
+                        onTap: onRenameChat,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  activeSession!.title,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark
+                                        ? AppTheme.darkTextPrimary
+                                        : AppTheme.lightTextPrimary,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 13,
+                                color: secondaryText,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    activeSession != null ? activeSession!.title : "Academic Tutor",
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: isDark
+                          ? AppTheme.darkTextPrimary
+                          : AppTheme.lightTextPrimary,
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  overflow: TextOverflow.ellipsis,
-                ),
                 Text(
                   selectedCourse == null
                       ? "All courses · $activeMemoryCount memories"
@@ -96,6 +142,33 @@ class AITutorHeader extends StatelessWidget implements PreferredSizeWidget {
         ],
       ),
       actions: [
+        if (onToggleSelectionMode != null) ...[
+          Semantics(
+            button: true,
+            toggled: isSelectionMode,
+            label: isSelectionMode
+                ? "Exit note selection mode"
+                : "Select chat messages to save as note",
+            child: IconButton(
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
+              style: isSelectionMode
+                  ? IconButton.styleFrom(
+                      backgroundColor: accent.withValues(alpha: 0.12),
+                    )
+                  : null,
+              icon: Icon(
+                isSelectionMode ? Icons.close_rounded : Icons.note_add_outlined,
+                color: isSelectionMode ? accent : secondaryText,
+                size: 20,
+              ),
+              tooltip: isSelectionMode
+                  ? "Cancel note selection"
+                  : "Save chat portion as note",
+              onPressed: onToggleSelectionMode,
+            ),
+          ),
+          const SizedBox(width: 2),
+        ],
         _HeaderActionButton(
           icon: Icons.add_comment_outlined,
           tooltip: "New chat session",

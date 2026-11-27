@@ -124,38 +124,79 @@ class ChatHistoryModal extends ConsumerWidget {
                               "${session.messages.length} messages • ${_formatDate(session.updatedAt)}",
                               style: const TextStyle(fontSize: 10, color: Colors.grey),
                             ),
-                            trailing: PopupMenuButton<String>(
-                              icon: const Icon(Icons.more_vert, size: 18, color: Colors.grey),
-                              onSelected: (val) {
-                                if (val == 'rename') {
-                                  _showRenameSessionDialog(context, sessionsNotifier, session);
-                                } else if (val == 'delete') {
-                                  sessionsNotifier.deleteSession(session.id);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text("Chat session deleted.")),
-                                  );
-                                }
-                              },
-                              itemBuilder: (context) => [
-                                const PopupMenuItem(
-                                  value: 'rename',
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.edit, size: 16),
-                                      SizedBox(width: 8),
-                                      Text("Rename Chat"),
-                                    ],
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 36,
+                                    minHeight: 36,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                    color: Colors.grey,
+                                  ),
+                                  tooltip: "Rename chat",
+                                  onPressed: () => showRenameDialog(
+                                    context,
+                                    sessionsNotifier,
+                                    session,
                                   ),
                                 ),
-                                const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.delete, size: 16, color: AppTheme.accentRose),
-                                      SizedBox(width: 8),
-                                      Text("Delete Chat", style: TextStyle(color: AppTheme.accentRose)),
-                                    ],
+                                PopupMenuButton<String>(
+                                  icon: const Icon(
+                                    Icons.more_vert,
+                                    size: 18,
+                                    color: Colors.grey,
                                   ),
+                                  onSelected: (val) {
+                                    if (val == 'rename') {
+                                      showRenameDialog(
+                                        context,
+                                        sessionsNotifier,
+                                        session,
+                                      );
+                                    } else if (val == 'delete') {
+                                      sessionsNotifier.deleteSession(session.id);
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text("Chat session deleted."),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  itemBuilder: (context) => [
+                                    const PopupMenuItem(
+                                      value: 'rename',
+                                      child: Row(
+                                        children: [
+                                          Icon(Icons.edit, size: 16),
+                                          SizedBox(width: 8),
+                                          Text("Rename Chat"),
+                                        ],
+                                      ),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'delete',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.delete,
+                                            size: 16,
+                                            color: AppTheme.accentRose,
+                                          ),
+                                          SizedBox(width: 8),
+                                          Text(
+                                            "Delete Chat",
+                                            style: TextStyle(
+                                              color: AppTheme.accentRose,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -179,35 +220,95 @@ class ChatHistoryModal extends ConsumerWidget {
     return "${dt.month}/${dt.day}";
   }
 
-  static void _showRenameSessionDialog(BuildContext context, ChatSessionsNotifier notifier, ChatSessionModel session) {
-    final controller = TextEditingController(text: session.title);
-    showDialog(
+  /// Opens a shared dialog to rename any chat thread with validation and Enter submit.
+  static Future<void> showRenameDialog(
+    BuildContext context,
+    ChatSessionsNotifier notifier,
+    ChatSessionModel session,
+  ) {
+    return showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Rename Chat Thread"),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(labelText: "Chat Title"),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Cancel"),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (controller.text.trim().isNotEmpty) {
-                notifier.renameSession(session.id, controller.text.trim());
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Chat title updated!")),
-                );
-              }
-            },
-            child: const Text("Save"),
-          ),
-        ],
+      builder: (_) => _RenameChatDialog(
+        initialTitle: session.title,
+        onRename: (renamed) {
+          notifier.renameSession(session.id, renamed);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text("Renamed chat to \"$renamed\""),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        },
       ),
+    );
+  }
+}
+
+class _RenameChatDialog extends StatefulWidget {
+  final String initialTitle;
+  final ValueChanged<String> onRename;
+
+  const _RenameChatDialog({
+    required this.initialTitle,
+    required this.onRename,
+  });
+
+  @override
+  State<_RenameChatDialog> createState() => _RenameChatDialogState();
+}
+
+class _RenameChatDialogState extends State<_RenameChatDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialTitle);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final renamed = _controller.text.trim();
+    if (renamed.isEmpty) return;
+    Navigator.pop(context);
+    widget.onRename(renamed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text("Rename Chat"),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submit(),
+        decoration: const InputDecoration(
+          labelText: "Chat Title",
+          hintText: "Enter a new chat name",
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text("Cancel"),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) {
+            final canSave = value.text.trim().isNotEmpty;
+            return FilledButton(
+              onPressed: canSave ? _submit : null,
+              child: const Text("Save"),
+            );
+          },
+        ),
+      ],
     );
   }
 }

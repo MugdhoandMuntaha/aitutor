@@ -43,22 +43,19 @@ class AIStudyCompanionApp extends ConsumerWidget {
   }
 }
 
-class MainNavigationScaffold extends StatefulWidget {
+class MainNavigationScaffold extends ConsumerWidget {
   const MainNavigationScaffold({super.key});
 
   @override
-  State<MainNavigationScaffold> createState() => _MainNavigationScaffoldState();
-}
-
-class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
-  int _currentIndex = 0;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final currentIndex = ref.watch(activeMainTabProvider);
 
     final List<Widget> screens = [
-      DashboardScreen(onNavigateTab: (index) => setState(() => _currentIndex = index)),
+      DashboardScreen(
+        onNavigateTab: (index) =>
+            ref.read(activeMainTabProvider.notifier).state = index,
+      ),
       const CoursesScreen(),
       const AITutorScreen(),
       const QuizAndFlashcardsTabScreen(),
@@ -68,7 +65,7 @@ class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
     return Scaffold(
       backgroundColor: isDark ? AppTheme.darkBackground : AppTheme.lightBackground,
       body: IndexedStack(
-        index: _currentIndex,
+        index: currentIndex,
         children: screens,
       ),
 
@@ -92,8 +89,9 @@ class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
             height: 64,
             indicatorColor: (isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo).withValues(alpha: 0.12),
             labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            selectedIndex: _currentIndex,
-            onDestinationSelected: (index) => setState(() => _currentIndex = index),
+            selectedIndex: currentIndex,
+            onDestinationSelected: (index) =>
+                ref.read(activeMainTabProvider.notifier).state = index,
             destinations: [
               NavigationDestination(
                 icon: Icon(Icons.dashboard_outlined, color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary),
@@ -128,31 +126,67 @@ class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
   }
 }
 
-class QuizAndFlashcardsTabScreen extends StatelessWidget {
+class QuizAndFlashcardsTabScreen extends ConsumerStatefulWidget {
   const QuizAndFlashcardsTabScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return DefaultTabController(
+  ConsumerState<QuizAndFlashcardsTabScreen> createState() =>
+      _QuizAndFlashcardsTabScreenState();
+}
+
+class _QuizAndFlashcardsTabScreenState
+    extends ConsumerState<QuizAndFlashcardsTabScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(
       length: 3,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text("Study Tools"),
-          bottom: const TabBar(
-            tabs: [
-              Tab(icon: Icon(Icons.quiz), text: "Quizzes"),
-              Tab(icon: Icon(Icons.style), text: "Flashcards"),
-              Tab(icon: Icon(Icons.calendar_month), text: "Schedule"),
-            ],
-          ),
-        ),
-        body: const TabBarView(
-          children: [
-            QuizScreen(),
-            FlashcardsScreen(),
-            StudyPlanScreen(),
+      vsync: this,
+      initialIndex: ref.read(studyToolsTabProvider),
+    );
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging) {
+        ref.read(studyToolsTabProvider.notifier).state = _tabController.index;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<int>(studyToolsTabProvider, (_, next) {
+      if (_tabController.index != next && next >= 0 && next < 3) {
+        _tabController.animateTo(next);
+      }
+    });
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("Study Tools"),
+        bottom: TabBar(
+          controller: _tabController,
+          tabs: const [
+            Tab(icon: Icon(Icons.quiz), text: "Quizzes"),
+            Tab(icon: Icon(Icons.style), text: "Flashcards"),
+            Tab(icon: Icon(Icons.calendar_month), text: "Schedule"),
           ],
         ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: const [
+          QuizScreen(),
+          FlashcardsScreen(),
+          StudyPlanScreen(),
+        ],
       ),
     );
   }

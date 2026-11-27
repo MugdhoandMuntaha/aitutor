@@ -4,6 +4,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../shared/models/course_model.dart';
 import '../../../shared/models/document_model.dart';
+import '../../../shared/widgets/weak_spot_radar_card.dart';
 import '../../documents/presentation/document_upload_screen.dart';
 import '../domain/course_file_type.dart';
 import 'widgets/course_file_tile.dart';
@@ -245,6 +246,10 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
       return matchesCategory && matchesSearch;
     }).toList();
 
+    final allWeakSpots = ref.watch(weakSpotsProvider);
+    final courseWeakSpots =
+        allWeakSpots.where((s) => s.courseId == course.id).toList();
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -358,6 +363,25 @@ class _CoursesScreenState extends ConsumerState<CoursesScreen> {
                 ),
               ),
               const SizedBox(height: 6),
+              if (courseWeakSpots.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: WeakSpotRadarCard(
+                    spots: courseWeakSpots,
+                    title: "${course.code} Weak-Spot Radar",
+                    maxItems: 3,
+                    onDrillInTutor: (spot) => ref
+                        .read(weakSpotsProvider.notifier)
+                        .drillWeakSpotInTutor(spot),
+                    onRecoveryQuiz: (spot) => ref
+                        .read(weakSpotsProvider.notifier)
+                        .launchRecoveryQuiz(spot),
+                    onOpenSchedule: () {
+                      ref.read(studyToolsTabProvider.notifier).state = 2;
+                      ref.read(activeMainTabProvider.notifier).state = 3;
+                    },
+                  ),
+                ),
               Expanded(
                 child: filteredDocs.isEmpty
                     ? Center(

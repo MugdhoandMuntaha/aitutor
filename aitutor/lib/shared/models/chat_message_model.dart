@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 class Citation {
   final String documentTitle;
   final int pageNumber;
@@ -28,6 +30,9 @@ class ChatMessage {
   final String text;
   final List<Citation> citations;
   final DateTime timestamp;
+  final String? imageUrl;
+  final Uint8List? imageBytes;
+  final String? imageMimeType;
 
   ChatMessage({
     required this.id,
@@ -35,9 +40,15 @@ class ChatMessage {
     required this.text,
     this.citations = const [],
     required this.timestamp,
+    this.imageUrl,
+    this.imageBytes,
+    this.imageMimeType,
   });
 
   bool get isUser => role == 'user';
+  bool get hasImage =>
+      (imageBytes != null && imageBytes!.isNotEmpty) ||
+      (imageUrl != null && imageUrl!.trim().isNotEmpty);
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -45,6 +56,9 @@ class ChatMessage {
     'text': text,
     'citations': citations.map((c) => c.toJson()).toList(),
     'timestamp': timestamp.toIso8601String(),
+    if (imageUrl != null && imageUrl!.isNotEmpty) 'imageUrl': imageUrl,
+    if (imageMimeType != null && imageMimeType!.isNotEmpty)
+      'imageMimeType': imageMimeType,
   };
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
@@ -58,5 +72,7 @@ class ChatMessage {
     timestamp: json['timestamp'] != null
         ? DateTime.parse(json['timestamp'])
         : (json['created_at'] != null ? DateTime.parse(json['created_at']) : DateTime.now()),
+    imageUrl: json['imageUrl'] as String? ?? json['image_url'] as String?,
+    imageMimeType: json['imageMimeType'] as String?,
   );
 }

@@ -4,9 +4,11 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../shared/models/course_model.dart';
 import '../../domain/models/tutor_mode.dart';
 
+typedef ChatImageAttachment = ({Uint8List bytes, String name, String mimeType});
+
 /// Accessible, responsive chat composer with visible keyboard focus ring,
 /// IME-safe Enter-to-send / Shift+Enter newline handling, active context indicator,
-/// voice input feedback, and async loading state.
+/// voice input feedback, image attachment support, and async loading state.
 class ChatInputField extends StatefulWidget {
   final TextEditingController controller;
   final bool isListening;
@@ -15,6 +17,9 @@ class ChatInputField extends StatefulWidget {
   final String tutorModeId;
   final VoidCallback onToggleListen;
   final ValueChanged<String> onSendMessage;
+  final ChatImageAttachment? attachedImage;
+  final VoidCallback? onPickImage;
+  final VoidCallback? onClearImage;
 
   const ChatInputField({
     super.key,
@@ -25,6 +30,9 @@ class ChatInputField extends StatefulWidget {
     required this.tutorModeId,
     required this.onToggleListen,
     required this.onSendMessage,
+    this.attachedImage,
+    this.onPickImage,
+    this.onClearImage,
   });
 
   @override
@@ -57,7 +65,7 @@ class _ChatInputFieldState extends State<ChatInputField> {
   void _submitCurrentText() {
     if (widget.isLoading) return;
     final text = widget.controller.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty && widget.attachedImage == null) return;
     widget.onSendMessage(text);
     widget.controller.clear();
   }
@@ -201,144 +209,191 @@ class _ChatInputFieldState extends State<ChatInputField> {
                     horizontal: 8,
                     vertical: 6,
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Voice Input Button (>=44x44 touch target)
-                      Semantics(
-                        button: true,
-                        toggled: widget.isListening,
-                        label: widget.isListening
-                            ? "Stop voice dictation"
-                            : "Start voice dictation",
-                        child: IconButton(
-                          constraints: const BoxConstraints(
-                            minWidth: 44,
-                            minHeight: 44,
-                          ),
-                          style: widget.isListening
-                              ? IconButton.styleFrom(
-                                  backgroundColor:
-                                      AppTheme.accentRose.withValues(alpha: 0.12),
-                                )
-                              : null,
-                          icon: Icon(
-                            widget.isListening
-                                ? Icons.mic_rounded
-                                : Icons.mic_none_rounded,
-                            color: widget.isListening
-                                ? AppTheme.accentRose
-                                : secondaryText,
-                            size: 20,
-                          ),
-                          tooltip: widget.isListening
-                              ? "Stop listening"
-                              : "Voice input",
-                          onPressed: widget.onToggleListen,
+                      if (widget.attachedImage != null)
+                        _AttachedImagePreview(
+                          attachment: widget.attachedImage!,
+                          isDark: isDark,
+                          accent: accent,
+                          secondaryText: secondaryText,
+                          onRemove:
+                              widget.isLoading ? null : widget.onClearImage,
                         ),
-                      ),
-
-                      const SizedBox(width: 4),
-
-                      // Multiline Input Field with IME-safe Enter shortcut
-                      Expanded(
-                        child: Focus(
-                          onKeyEvent: _handleKeyEvent,
-                          child: Semantics(
-                            textField: true,
-                            label: "Ask your academic tutor",
-                            child: TextField(
-                              controller: widget.controller,
-                              focusNode: _inputFocusNode,
-                              minLines: 1,
-                              maxLines: 5,
-                              keyboardType: TextInputType.multiline,
-                              textInputAction: TextInputAction.newline,
-                              style: TextStyle(
-                                fontSize: 15,
-                                height: 1.45,
-                                color: isDark
-                                    ? AppTheme.darkTextPrimary
-                                    : AppTheme.lightTextPrimary,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          // Voice Input Button (>=44x44 touch target)
+                          Semantics(
+                            button: true,
+                            toggled: widget.isListening,
+                            label: widget.isListening
+                                ? "Stop voice dictation"
+                                : "Start voice dictation",
+                            child: IconButton(
+                              constraints: const BoxConstraints(
+                                minWidth: 44,
+                                minHeight: 44,
                               ),
-                              decoration: InputDecoration(
-                                hintText: widget.isListening
-                                    ? "Listening..."
-                                    : "Ask a question about your course materials...",
-                                hintStyle: TextStyle(
-                                  fontSize: 14,
-                                  color: mutedText,
-                                ),
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 10,
-                                ),
-                                filled: false,
+                              style: widget.isListening
+                                  ? IconButton.styleFrom(
+                                      backgroundColor: AppTheme.accentRose
+                                          .withValues(alpha: 0.12),
+                                    )
+                                  : null,
+                              icon: Icon(
+                                widget.isListening
+                                    ? Icons.mic_rounded
+                                    : Icons.mic_none_rounded,
+                                color: widget.isListening
+                                    ? AppTheme.accentRose
+                                    : secondaryText,
+                                size: 20,
                               ),
+                              tooltip: widget.isListening
+                                  ? "Stop listening"
+                                  : "Voice input",
+                              onPressed: widget.onToggleListen,
                             ),
                           ),
-                        ),
-                      ),
 
-                      const SizedBox(width: 8),
+                          if (widget.onPickImage != null)
+                            Semantics(
+                              button: true,
+                              label: "Upload image to chat",
+                              child: IconButton(
+                                constraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 44,
+                                ),
+                                icon: Icon(
+                                  Icons.add_photo_alternate_outlined,
+                                  color: widget.attachedImage != null
+                                      ? accent
+                                      : secondaryText,
+                                  size: 20,
+                                ),
+                                tooltip: "Upload image",
+                                onPressed:
+                                    widget.isLoading ? null : widget.onPickImage,
+                              ),
+                            ),
 
-                      // Send / Loading Button (>=44x44 touch target)
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: widget.controller,
-                        builder: (context, value, _) {
-                          final hasText = value.text.trim().isNotEmpty;
-                          final canSend = hasText && !widget.isLoading;
+                          const SizedBox(width: 4),
 
-                          return Semantics(
-                            button: true,
-                            enabled: canSend,
-                            label: widget.isLoading
-                                ? "Generating response"
-                                : "Send question",
-                            child: Tooltip(
-                              message: widget.isLoading
-                                  ? "Generating response..."
-                                  : (hasText ? "Send (Enter)" : "Type a question to send"),
-                              child: Material(
-                                color: canSend
-                                    ? AppTheme.primaryIndigo
-                                    : (isDark
-                                        ? Colors.white.withValues(alpha: 0.06)
-                                        : Colors.black.withValues(alpha: 0.05)),
-                                borderRadius: BorderRadius.circular(10),
-                                child: InkWell(
-                                  onTap: canSend ? _submitCurrentText : null,
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: SizedBox(
-                                    width: 44,
-                                    height: 44,
-                                    child: Center(
-                                      child: widget.isLoading
-                                          ? SizedBox(
-                                              width: 18,
-                                              height: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                color: accent,
-                                              ),
-                                            )
-                                          : Icon(
-                                              Icons.arrow_upward_rounded,
-                                              size: 20,
-                                              color: canSend
-                                                  ? Colors.white
-                                                  : mutedText,
-                                            ),
+                          // Multiline Input Field with IME-safe Enter shortcut
+                          Expanded(
+                            child: Focus(
+                              onKeyEvent: _handleKeyEvent,
+                              child: Semantics(
+                                textField: true,
+                                label: "Ask your academic tutor",
+                                child: TextField(
+                                  controller: widget.controller,
+                                  focusNode: _inputFocusNode,
+                                  minLines: 1,
+                                  maxLines: 5,
+                                  keyboardType: TextInputType.multiline,
+                                  textInputAction: TextInputAction.newline,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    height: 1.45,
+                                    color: isDark
+                                        ? AppTheme.darkTextPrimary
+                                        : AppTheme.lightTextPrimary,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: widget.isListening
+                                        ? "Listening..."
+                                        : (widget.attachedImage != null
+                                            ? "Ask about this image (or send directly)..."
+                                            : "Ask a question about your course materials..."),
+                                    hintStyle: TextStyle(
+                                      fontSize: 14,
+                                      color: mutedText,
                                     ),
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 10,
+                                    ),
+                                    filled: false,
                                   ),
                                 ),
                               ),
                             ),
-                          );
-                        },
+                          ),
+
+                          const SizedBox(width: 8),
+
+                          // Send / Loading Button (>=44x44 touch target)
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: widget.controller,
+                            builder: (context, value, _) {
+                              final hasText = value.text.trim().isNotEmpty;
+                              final hasImage = widget.attachedImage != null;
+                              final canSend =
+                                  (hasText || hasImage) && !widget.isLoading;
+
+                              return Semantics(
+                                button: true,
+                                enabled: canSend,
+                                label: widget.isLoading
+                                    ? "Generating response"
+                                    : "Send question",
+                                child: Tooltip(
+                                  message: widget.isLoading
+                                      ? "Generating response..."
+                                      : (canSend
+                                          ? "Send (Enter)"
+                                          : "Type a question to send"),
+                                  child: Material(
+                                    color: canSend
+                                        ? AppTheme.primaryIndigo
+                                        : (isDark
+                                            ? Colors.white
+                                                .withValues(alpha: 0.06)
+                                            : Colors.black
+                                                .withValues(alpha: 0.05)),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: InkWell(
+                                      onTap:
+                                          canSend ? _submitCurrentText : null,
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: SizedBox(
+                                        width: 44,
+                                        height: 44,
+                                        child: Center(
+                                          child: widget.isLoading
+                                              ? SizedBox(
+                                                  width: 18,
+                                                  height: 18,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                    color: accent,
+                                                  ),
+                                                )
+                                              : Icon(
+                                                  Icons.arrow_upward_rounded,
+                                                  size: 20,
+                                                  color: canSend
+                                                      ? Colors.white
+                                                      : mutedText,
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -379,6 +434,91 @@ class _ChatInputFieldState extends State<ChatInputField> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _AttachedImagePreview extends StatelessWidget {
+  final ChatImageAttachment attachment;
+  final bool isDark;
+  final Color accent;
+  final Color secondaryText;
+  final VoidCallback? onRemove;
+
+  const _AttachedImagePreview({
+    required this.attachment,
+    required this.isDark,
+    required this.accent,
+    required this.secondaryText,
+    this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final sizeKb = (attachment.bytes.lengthInBytes / 1024).toStringAsFixed(1);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(4, 2, 4, 6),
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : AppTheme.lightInputFill,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: accent.withValues(alpha: 0.30),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.memory(
+              attachment.bytes,
+              width: 44,
+              height: 44,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Container(
+                width: 44,
+                height: 44,
+                color: accent.withValues(alpha: 0.12),
+                child: Icon(Icons.broken_image_outlined, size: 18, color: accent),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  attachment.name,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: isDark
+                        ? AppTheme.darkTextPrimary
+                        : AppTheme.lightTextPrimary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  "Image · $sizeKb KB",
+                  style: TextStyle(fontSize: 11, color: secondaryText),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            icon: Icon(Icons.close_rounded, size: 16, color: secondaryText),
+            tooltip: "Remove image",
+            onPressed: onRemove,
+          ),
+        ],
       ),
     );
   }

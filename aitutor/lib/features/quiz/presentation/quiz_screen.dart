@@ -4,8 +4,11 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/app_providers.dart';
+import '../../../shared/models/course_model.dart';
+import '../../../shared/models/document_model.dart';
 import '../../../shared/models/quiz_model.dart';
 import '../../../shared/widgets/glass_container.dart';
+import '../../../shared/widgets/weak_spot_radar_card.dart';
 
 class QuizScreen extends ConsumerStatefulWidget {
   const QuizScreen({super.key});
@@ -19,21 +22,90 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
   int _score = 0;
   int? _selectedOptionIndex;
   bool _submitted = false;
+  final List<({QuizQuestion question, bool isCorrect})> _sessionResults = [];
+
+  String? _selectedCourseId;
+  bool _initializedCourse = false;
+  final Set<String> _selectedDocumentIds = <String>{};
+  int _questionCount = 5;
+  final TextEditingController _topicFocusController = TextEditingController();
+  bool _showScopePanel = true;
+
+  @override
+  void dispose() {
+    _topicFocusController.dispose();
+    super.dispose();
+  }
+
+  void _triggerGeneration({
+    required String? courseId,
+    required List<DocumentModel> scopedDocs,
+  }) {
+    final chosenDocIds = _selectedDocumentIds
+        .where((id) => scopedDocs.any((d) => d.id == id))
+        .toList();
+
+    ref.read(quizProvider.notifier).generateQuiz(
+          courseId: courseId,
+          documentIds: chosenDocIds.isNotEmpty ? chosenDocIds : null,
+          customTopic: _topicFocusController.text.trim(),
+          questionCount: _questionCount,
+        );
+    setState(() {
+      _currentIndex = 0;
+      _score = 0;
+      _selectedOptionIndex = null;
+      _submitted = false;
+      _showScopePanel = false;
+      _sessionResults.clear();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final questions = ref.watch(quizProvider);
-    final quizNotifier = ref.watch(quizProvider.notifier);
-    final selectedCourse = ref.watch(selectedCourseProvider);
+    final isGenerating = ref.watch(isQuizGeneratingProvider);
+    final globalSelectedCourse = ref.watch(selectedCourseProvider);
     final courses = ref.watch(coursesProvider);
     final documents = ref.watch(documentsProvider);
 
-    String quizTopic = selectedCourse?.title ??
-        (courses.isNotEmpty ? courses.first.title : (documents.isNotEmpty ? documents.first.title : "Course Materials"));
+    if (!_initializedCourse) {
+      _initializedCourse = true;
+      _selectedCourseId = globalSelectedCourse?.id;
+    }
+
+    final activeCourseId = (_selectedCourseId != null &&
+            courses.any((c) => c.id == _selectedCourseId))
+        ? _selectedCourseId
+        : null;
+
+    final scopedDocuments = activeCourseId == null
+        ? documents
+        : documents.where((d) => d.courseId == activeCourseId).toList();
+
+    final validSelectedDocIds = _selectedDocumentIds
+        .where((id) => scopedDocuments.any((d) => d.id == id))
+        .toSet();
+
+    final CourseModel? activeCourse = activeCourseId == null
+        ? null
+        : courses.firstWhere((c) => c.id == activeCourseId);
+
+    final scopeSummary = validSelectedDocIds.isNotEmpty
+        ? "${activeCourse?.code ?? 'All courses'} · ${validSelectedDocIds.length} selected ${validSelectedDocIds.length == 1 ? 'note' : 'notes'}"
+        : (activeCourse != null
+            ? "${activeCourse.code} · All ${scopedDocuments.length} notes"
+            : "All courses · ${scopedDocuments.length} notes");
 
     if (_currentIndex >= questions.length && questions.isNotEmpty) {
       _currentIndex = questions.length - 1;
     }
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent = isDark ? AppTheme.primaryLight : AppTheme.primaryIndigo;
+    final hairline = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.08);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -43,105 +115,326 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
           // Quiz Setup Banner
           Container(
             decoration: BoxDecoration(
-              color: Theme.of(context).brightness == Brightness.dark ? AppTheme.darkCard : AppTheme.lightSurface,
+              color: isDark ? AppTheme.darkCard : AppTheme.lightSurface,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : Colors.black.withValues(alpha: 0.08),
-              ),
+              border: Border.all(color: hairline),
             ),
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        "Quiz Assessment",
-                        style: TextStyle(
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? AppTheme.darkTextPrimary
-                              : AppTheme.lightTextPrimary,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 15,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        "Generated from lecture notes",
-                        style: TextStyle(
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? AppTheme.darkTextSecondary
-                              : AppTheme.lightTextSecondary,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
                 Row(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    IconButton(
-                      icon: Icon(
-                        Icons.add_comment_outlined,
-                        size: 20,
-                        color: Theme.of(context).brightness == Brightness.dark
-                            ? AppTheme.darkTextSecondary
-                            : AppTheme.lightTextSecondary,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            "Quiz Assessment",
+                            style: TextStyle(
+                              color: isDark
+                                  ? AppTheme.darkTextPrimary
+                                  : AppTheme.lightTextPrimary,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 15,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            scopeSummary,
+                            style: TextStyle(
+                              color: isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary,
+                              fontSize: 12,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
-                      tooltip: "Add Custom Question",
-                      onPressed: () => _showAddQuestionDialog(),
                     ),
-                    if (questions.isNotEmpty)
-                      IconButton(
-                        icon: Icon(
-                          Icons.restart_alt,
-                          size: 20,
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? AppTheme.darkTextSecondary
-                              : AppTheme.lightTextSecondary,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            _showScopePanel
+                                ? Icons.tune_rounded
+                                : Icons.tune_outlined,
+                            size: 20,
+                            color: _showScopePanel
+                                ? accent
+                                : (isDark
+                                    ? AppTheme.darkTextSecondary
+                                    : AppTheme.lightTextSecondary),
+                          ),
+                          tooltip: _showScopePanel
+                              ? "Hide quiz options"
+                              : "Select courses & notes",
+                          onPressed: () => setState(
+                            () => _showScopePanel = !_showScopePanel,
+                          ),
                         ),
-                        tooltip: "Reset Quiz Session",
-                        onPressed: () {
-                          ref.read(quizProvider.notifier).resetQuiz();
-                          setState(() {
-                            _currentIndex = 0;
-                            _score = 0;
-                            _selectedOptionIndex = null;
-                            _submitted = false;
-                          });
-                        },
-                      ),
-                    ElevatedButton(
-                      onPressed: () {
-                        ref.read(quizProvider.notifier).generateQuizForTopic(quizTopic);
-                        setState(() {
-                          _currentIndex = 0;
-                          _score = 0;
-                          _selectedOptionIndex = null;
-                          _submitted = false;
-                        });
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.black,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      ),
-                      child: const Text("New Quiz"),
+                        IconButton(
+                          icon: Icon(
+                            Icons.add_comment_outlined,
+                            size: 20,
+                            color: isDark
+                                ? AppTheme.darkTextSecondary
+                                : AppTheme.lightTextSecondary,
+                          ),
+                          tooltip: "Add Custom Question",
+                          onPressed: () => _showAddQuestionDialog(),
+                        ),
+                        if (questions.isNotEmpty)
+                          IconButton(
+                            icon: Icon(
+                              Icons.restart_alt,
+                              size: 20,
+                              color: isDark
+                                  ? AppTheme.darkTextSecondary
+                                  : AppTheme.lightTextSecondary,
+                            ),
+                            tooltip: "Reset Quiz Session",
+                            onPressed: () {
+                              ref.read(quizProvider.notifier).resetQuiz();
+                              setState(() {
+                                _currentIndex = 0;
+                                _score = 0;
+                                _selectedOptionIndex = null;
+                                _submitted = false;
+                                _showScopePanel = true;
+                                _sessionResults.clear();
+                              });
+                            },
+                          ),
+                        const SizedBox(width: 4),
+                        FilledButton(
+                          onPressed: isGenerating
+                              ? null
+                              : () => _triggerGeneration(
+                                    courseId: activeCourseId,
+                                    scopedDocs: scopedDocuments,
+                                  ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.primaryIndigo,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                          ),
+                          child: const Text("Generate Quiz"),
+                        ),
+                      ],
                     ),
                   ],
                 ),
+
+                if (_showScopePanel) ...[
+                  const SizedBox(height: 12),
+                  Divider(height: 1, color: hairline),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+
+                  // Course Folder + Question Count Row
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final narrow = constraints.maxWidth < 500;
+                      final courseDropdown = DropdownButtonFormField<String?>(
+                        initialValue: activeCourseId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: "Course Scope",
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text("All Courses"),
+                          ),
+                          ...courses.map(
+                            (c) => DropdownMenuItem<String?>(
+                              value: c.id,
+                              child: Text(
+                                "${c.code} — ${c.title}",
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: isGenerating
+                            ? null
+                            : (val) {
+                                setState(() {
+                                  _selectedCourseId = val;
+                                  _selectedDocumentIds.clear();
+                                });
+                              },
+                      );
+
+                      final countDropdown = DropdownButtonFormField<int>(
+                        initialValue: _questionCount,
+                        decoration: const InputDecoration(
+                          labelText: "Questions",
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 5, child: Text("5 Questions")),
+                          DropdownMenuItem(value: 10, child: Text("10 Questions")),
+                          DropdownMenuItem(value: 15, child: Text("15 Questions")),
+                        ],
+                        onChanged: isGenerating
+                            ? null
+                            : (val) {
+                                if (val != null) {
+                                  setState(() => _questionCount = val);
+                                }
+                              },
+                      );
+
+                      if (narrow) {
+                        return Column(
+                          children: [
+                            courseDropdown,
+                            const SizedBox(height: 10),
+                            countDropdown,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(flex: 3, child: courseDropdown),
+                          const SizedBox(width: 10),
+                          Expanded(flex: 2, child: countDropdown),
+                        ],
+                      );
+                    },
+                  ),
+
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _topicFocusController,
+                    enabled: !isGenerating,
+                    decoration: const InputDecoration(
+                      labelText: "Optional Topic Focus",
+                      hintText: "Leave blank to cover all selected notes",
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        "Specific Notes & Files (${scopedDocuments.length})",
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? AppTheme.darkTextSecondary
+                              : AppTheme.lightTextSecondary,
+                        ),
+                      ),
+                      if (scopedDocuments.isNotEmpty)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton(
+                              onPressed: () {
+                                setState(() {
+                                  _selectedDocumentIds
+                                    ..clear()
+                                    ..addAll(scopedDocuments.map((d) => d.id));
+                                });
+                              },
+                              child: const Text("Select All"),
+                            ),
+                            if (validSelectedDocIds.isNotEmpty)
+                              TextButton(
+                                onPressed: () {
+                                  setState(() => _selectedDocumentIds.clear());
+                                },
+                                child: const Text("Clear"),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                  if (scopedDocuments.isEmpty)
+                    Text(
+                      "No notes in this course yet. Upload files or enter an optional topic above.",
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark
+                            ? AppTheme.darkTextTertiary
+                            : AppTheme.lightTextTertiary,
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 110),
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: scopedDocuments.map((doc) {
+                            final isPicked =
+                                validSelectedDocIds.contains(doc.id);
+                            return FilterChip(
+                              label: Text(
+                                doc.title,
+                                style: const TextStyle(fontSize: 12),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              selected: isPicked,
+                              selectedColor: accent.withValues(alpha: 0.16),
+                              checkmarkColor: accent,
+                              onSelected: isGenerating
+                                  ? null
+                                  : (selected) {
+                                      setState(() {
+                                        if (selected) {
+                                          _selectedDocumentIds.add(doc.id);
+                                        } else {
+                                          _selectedDocumentIds.remove(doc.id);
+                                        }
+                                      });
+                                    },
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
 
           const SizedBox(height: 16),
 
-          if (quizNotifier.isGenerating)
+          if (isGenerating)
             const Expanded(
               child: Center(
                 child: Padding(
@@ -151,7 +444,10 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
                     children: [
                       CircularProgressIndicator(color: AppTheme.accentAmber),
                       SizedBox(height: 12),
-                      Text("Generating AI Questions from Lecture Notes...", style: TextStyle(color: AppTheme.accentAmber)),
+                      Text(
+                        "Generating AI Questions from Selected Notes...",
+                        style: TextStyle(color: AppTheme.accentAmber),
+                      ),
                     ],
                   ),
                 ),
@@ -159,21 +455,27 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
             )
           else if (questions.isEmpty)
             Expanded(
-              child: Center(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.quiz_outlined, size: 64, color: Colors.grey),
+                    const SizedBox(height: 16),
+                    const Icon(Icons.quiz_outlined, size: 56, color: Colors.grey),
                     const SizedBox(height: 12),
-                    const Text("No active quiz session.", style: TextStyle(fontSize: 16, color: Colors.grey)),
+                    const Text(
+                      "Choose a course or specific notes above, then generate a quiz.",
+                      style: TextStyle(fontSize: 14, color: Colors.grey),
+                      textAlign: TextAlign.center,
+                    ),
                     const SizedBox(height: 16),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         ElevatedButton.icon(
-                          onPressed: () {
-                            ref.read(quizProvider.notifier).generateQuizForTopic(quizTopic);
-                          },
+                          onPressed: () => _triggerGeneration(
+                            courseId: activeCourseId,
+                            scopedDocs: scopedDocuments,
+                          ),
                           icon: const Icon(Icons.auto_awesome),
                           label: const Text("Generate AI Quiz"),
                         ),
@@ -184,7 +486,35 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
                           label: const Text("Add Question"),
                         ),
                       ],
-                    )
+                    ),
+                    const SizedBox(height: 20),
+                    Builder(
+                      builder: (context) {
+                        final allSpots = ref.watch(weakSpotsProvider);
+                        final visibleSpots = activeCourseId == null
+                            ? allSpots
+                            : allSpots
+                                .where((s) => s.courseId == activeCourseId)
+                                .toList();
+                        return WeakSpotRadarCard(
+                          spots: visibleSpots,
+                          title: activeCourse != null
+                              ? "${activeCourse.code} Weak-Spot Radar"
+                              : "Weak-Spot Radar",
+                          maxItems: 4,
+                          onDrillInTutor: (spot) => ref
+                              .read(weakSpotsProvider.notifier)
+                              .drillWeakSpotInTutor(spot),
+                          onRecoveryQuiz: (spot) => ref
+                              .read(weakSpotsProvider.notifier)
+                              .launchRecoveryQuiz(spot),
+                          onOpenSchedule: () {
+                            ref.read(studyToolsTabProvider.notifier).state = 2;
+                            ref.read(activeMainTabProvider.notifier).state = 3;
+                          },
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -318,9 +648,16 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
                       ? null
                       : () {
                           if (!_submitted) {
+                            final q = questions[_currentIndex];
+                            final isCorrect =
+                                _selectedOptionIndex == q.correctIndex;
+                            _sessionResults.add((
+                              question: q,
+                              isCorrect: isCorrect,
+                            ));
                             setState(() {
                               _submitted = true;
-                              if (_selectedOptionIndex == questions[_currentIndex].correctIndex) {
+                              if (isCorrect) {
                                 _score++;
                               }
                             });
@@ -472,42 +809,143 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
     final totalQ = questions.isEmpty ? 1 : questions.length;
     final masteryPct = ((_score / totalQ) * 100).round();
 
-    // Dynamically update course mastery score
-    final selectedCourse = ref.read(selectedCourseProvider);
-    if (selectedCourse != null) {
-      ref.read(coursesProvider.notifier).updateMasteryScore(selectedCourse.id, masteryPct);
-    } else {
-      final courses = ref.read(coursesProvider);
-      if (courses.isNotEmpty) {
-        ref.read(coursesProvider.notifier).updateMasteryScore(courses.first.id, masteryPct);
-      }
+    final courses = ref.read(coursesProvider);
+    final documents = ref.read(documentsProvider);
+    final targetCourseId = _selectedCourseId ??
+        ref.read(selectedCourseProvider)?.id ??
+        (courses.isNotEmpty ? courses.first.id : null);
+    final targetCourse = targetCourseId != null
+        ? courses.where((c) => c.id == targetCourseId).firstOrNull
+        : null;
+
+    if (targetCourseId != null) {
+      ref
+          .read(coursesProvider.notifier)
+          .updateMasteryScore(targetCourseId, masteryPct);
     }
+
+    final scopedDocIds = _selectedDocumentIds.isNotEmpty
+        ? _selectedDocumentIds.toList()
+        : documents
+            .where((d) => targetCourseId == null || d.courseId == targetCourseId)
+            .map((d) => d.id)
+            .toList();
+    final scopedDocTitles = documents
+        .where((d) => scopedDocIds.contains(d.id))
+        .map((d) => d.title)
+        .toList();
+
+    final touchedSpots = ref.read(weakSpotsProvider.notifier).recordQuizAttempt(
+          courseId: targetCourseId,
+          courseCode: targetCourse?.code,
+          documentIds: scopedDocIds,
+          documentTitles: scopedDocTitles,
+          results: _sessionResults,
+        );
+    final weakTopics = touchedSpots.where((s) => s.needsReview).toList();
+    final primaryWeakSpot = weakTopics.isNotEmpty ? weakTopics.first : null;
 
     // Increment study time for quiz completion
     ref.read(userProfileProvider.notifier).incrementStudyTime(5);
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Quiz Completed 🎉"),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text("Your Final Score: $_score / ${questions.length}", style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            Text(
-              masteryPct >= 70
-                  ? "Great job! Topic Mastery score updated to $masteryPct%."
-                  : "Topic Mastery score: $masteryPct%. Recommendation: Review lecture notes on weak topics.",
-              style: const TextStyle(color: Colors.grey),
-              textAlign: TextAlign.center,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text("Quiz Completed"),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "Final Score: $_score / ${questions.length} ($masteryPct%)",
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  weakTopics.isEmpty
+                      ? "All tested concepts are above 70% mastery."
+                      : "${weakTopics.length} weak ${weakTopics.length == 1 ? 'topic' : 'topics'} detected and added to your Study Plan.",
+                  style: const TextStyle(fontSize: 13, color: Colors.grey),
+                ),
+                if (touchedSpots.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    "Concept Mastery Breakdown",
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 6),
+                  ...touchedSpots.map(
+                    (spot) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              spot.topic,
+                              style: const TextStyle(fontSize: 13),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            "${spot.masteryPercent}%",
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: spot.needsReview
+                                  ? AppTheme.accentRose
+                                  : AppTheme.accentEmerald,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
-          ],
+          ),
         ),
         actions: [
+          if (primaryWeakSpot != null)
+            TextButton.icon(
+              onPressed: () {
+                Navigator.pop(dialogCtx);
+                ref
+                    .read(weakSpotsProvider.notifier)
+                    .drillWeakSpotInTutor(primaryWeakSpot);
+              },
+              icon: const Icon(Icons.psychology_outlined, size: 18),
+              label: const Text("Drill in Tutor"),
+            ),
+          if (primaryWeakSpot != null)
+            FilledButton.tonalIcon(
+              onPressed: () {
+                Navigator.pop(dialogCtx);
+                _sessionResults.clear();
+                setState(() {
+                  _currentIndex = 0;
+                  _score = 0;
+                  _selectedOptionIndex = null;
+                  _submitted = false;
+                });
+                ref
+                    .read(weakSpotsProvider.notifier)
+                    .launchRecoveryQuiz(primaryWeakSpot);
+              },
+              icon: const Icon(Icons.quiz_outlined, size: 18),
+              label: const Text("Recovery Quiz"),
+            ),
           TextButton(
             onPressed: () {
-              Navigator.pop(context);
+              Navigator.pop(dialogCtx);
+              _sessionResults.clear();
               setState(() {
                 _currentIndex = 0;
                 _score = 0;

@@ -4,6 +4,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../../shared/widgets/glass_container.dart';
 import '../../../shared/widgets/profile_avatar.dart';
+import '../../../shared/widgets/weak_spot_radar_card.dart';
 
 class DashboardScreen extends ConsumerWidget {
   final Function(int) onNavigateTab;
@@ -15,6 +16,7 @@ class DashboardScreen extends ConsumerWidget {
     final profile = ref.watch(userProfileProvider);
     final courses = ref.watch(coursesProvider);
     final documents = ref.watch(documentsProvider);
+    final weakSpots = ref.watch(weakSpotsProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final avgMastery = courses.isEmpty
@@ -174,7 +176,10 @@ class DashboardScreen extends ConsumerWidget {
                             subtitle: "Adaptive Exam Planner",
                             icon: Icons.calendar_today,
                             color: const Color(0xFFDF8CB1),
-                            onTap: () => onNavigateTab(3),
+                            onTap: () {
+                              ref.read(studyToolsTabProvider.notifier).state = 2;
+                              onNavigateTab(3);
+                            },
                           ),
                         ],
                       );
@@ -247,7 +252,25 @@ class DashboardScreen extends ConsumerWidget {
                     ),
                   ),
 
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
+
+                  if (weakSpots.isNotEmpty) ...[
+                    WeakSpotRadarCard(
+                      spots: weakSpots,
+                      maxItems: 3,
+                      onDrillInTutor: (spot) => ref
+                          .read(weakSpotsProvider.notifier)
+                          .drillWeakSpotInTutor(spot),
+                      onRecoveryQuiz: (spot) => ref
+                          .read(weakSpotsProvider.notifier)
+                          .launchRecoveryQuiz(spot),
+                      onOpenSchedule: () {
+                        ref.read(studyToolsTabProvider.notifier).state = 2;
+                        onNavigateTab(3);
+                      },
+                    ),
+                    const SizedBox(height: 20),
+                  ],
 
                   // Course Knowledge Bases Header
                   Row(

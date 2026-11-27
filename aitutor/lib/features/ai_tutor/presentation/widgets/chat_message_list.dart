@@ -20,6 +20,10 @@ class ChatMessageList extends StatelessWidget {
   final ValueChanged<String> onSaveToMemory;
   final ValueChanged<String> onSelectPrompt;
   final ValueChanged<String>? onSpeak;
+  final ValueChanged<ChatMessage>? onSaveAsNote;
+  final bool isSelectionMode;
+  final Set<String> selectedMessageIds;
+  final ValueChanged<String>? onToggleMessageSelection;
   final VoidCallback onJumpToBottom;
 
   const ChatMessageList({
@@ -35,6 +39,10 @@ class ChatMessageList extends StatelessWidget {
     required this.onSelectPrompt,
     required this.onJumpToBottom,
     this.onSpeak,
+    this.onSaveAsNote,
+    this.isSelectionMode = false,
+    this.selectedMessageIds = const {},
+    this.onToggleMessageSelection,
   });
 
   @override
@@ -62,6 +70,13 @@ class ChatMessageList extends StatelessWidget {
                     onSaveToMemory: () => onSaveToMemory(msg.text),
                     onSpeak:
                         !msg.isUser && onSpeak != null ? () => onSpeak!(msg.text) : null,
+                    onSaveAsNote:
+                        onSaveAsNote != null ? () => onSaveAsNote!(msg) : null,
+                    isSelectionMode: isSelectionMode,
+                    isSelected: selectedMessageIds.contains(msg.id),
+                    onToggleSelect: onToggleMessageSelection != null
+                        ? () => onToggleMessageSelection!(msg.id)
+                        : null,
                   );
                 }
 
